@@ -23,7 +23,7 @@ const DIAS: [&str; 7] = ["Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "
 pub enum Modo { /** visible, con su espacio reservado */ #[default] Fija, /** aparece al llevar el mouse al borde */ Auto, Nunca }
 #[derive(Clone, Copy, PartialEq)]
 enum Z {
-    Ocultar, Editar, Unidad(usize), Tema(usize), Auto, Fondos, Mascota, Clima, Musica(medios::Orden), Tarea(usize), BorrarTarea(usize), NuevaTarea,
+    Ocultar, Editar, Unidad(usize), Tema(usize), Auto, Fondos, Mascota, Clima, Sistema, Musica(medios::Orden), Tarea(usize), BorrarTarea(usize), NuevaTarea,
     Nota(usize), BorrarNota(usize), NuevaNota, Cosa(usize), Todas, VaciarRepisa, Ver(usize), Sube(usize), Baja(usize), Listo,
 }
 
@@ -239,7 +239,11 @@ pub fn m_calendario(g: &G, y: f32, w: f32, t: &SYSTEMTIME) -> f32 {
 
     y + ((pri + nd - 1) / 7 + 1) as f32 * 18.0 + 6.0
 }
-fn m_sistema(g: &G, y: f32, w: f32) -> f32 {
+fn m_sistema(g: &G, y: f32, w: f32, z: &mut Zs) -> f32 {
+    // todo el módulo abre el Administrador de tareas
+    let a = r(3.0, y, w - 8.0, 98.0);
+    if SOBRE.get() == Some(Z::Sistema) { g.redondo(a, 6.0, 0x40FFFFFF, 0x186CC6FF); }
+    z.push((a, Z::Sistema));
     let mut y = titulo_seccion(g, "Sistema", y, w) + 8.0;
     let mut m = MEMORYSTATUSEX { dwLength: size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
     unsafe { let _ = GlobalMemoryStatusEx(&mut m); }
@@ -439,7 +443,7 @@ fn dibujar(g: &G, _: f32, h: f32) {
         let mut y = ini;
         for (m, _) in MODS.with_borrow(|v| v.clone()).into_iter().filter(|m| m.1) {
             y = match m {
-                M::Reloj => m_reloj(g, y, w, &t), M::Calendario => m_calendario(g, y, w, &t), M::Sistema => m_sistema(g, y, w), M::Unidades => m_unidades(g, y, w, &mut dentro),
+                M::Reloj => m_reloj(g, y, w, &t), M::Calendario => m_calendario(g, y, w, &t), M::Sistema => m_sistema(g, y, w, &mut dentro), M::Unidades => m_unidades(g, y, w, &mut dentro),
                 M::Mascota => if anime::activo() { m_mascota(g, y, w, &mut dentro) } else { y }, M::Clima => m_clima(g, y, w, &mut dentro), M::Musica => m_musica(g, y, w, &mut dentro),
                 M::Repisa => m_repisa(g, y, w, &mut dentro), M::Tareas => m_tareas(g, y, w, &mut dentro), M::Notas => m_notas(g, y, w, &mut dentro),
             };
@@ -603,6 +607,7 @@ unsafe extern "system" fn wp(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             Some(Z::Unidad(i)) => { let r = UNIDADES.lock().unwrap().get(i).map(|u| u.ruta.clone()); if let Some(r) = r { crate::explorador::abrir_ventana(Some(&r)); } }
             Some(Z::Tema(i)) => tema::elegir(Some(i)),
             Some(Z::Auto) => tema::elegir(None),
+            Some(Z::Sistema) => abrir("taskmgr.exe", ""),
             Some(Z::Fondos) => crate::fondos::abrir_ventana(),
             None => {}
         } }

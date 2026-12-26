@@ -116,6 +116,7 @@ Clic derecho en la barra > «Efecto al cambiar el fondo…», o el botón «Efec
 ## Panel rápido, Repisa y módulos
 
 - **Panel rápido:** clic en el parlante de la barra. Volumen, brillo, música, modo juego e historial del portapapeles (se guarda solo en memoria, salvo lo que fijes con el pin).
+- **Sistema:** un clic abre el Administrador de tareas.
 - **Módulos:** el engranaje de la barra lateral elige cuáles se ven y en qué orden. Se desplaza con la rueda.
 - **Repisa:** suelta archivos de distintas carpetas y luego usa «Arrastrar todo». Guarda dónde están, no los copia. Clic derecho quita uno.
 - **Clima:** de Open-Meteo. Solo se envía la ciudad que escribas.
