@@ -9,6 +9,7 @@ mod anime;
 mod archivos;
 mod arranque;
 mod aurora;
+mod aviso;
 mod bandeja;
 mod barra;
 mod calculo;

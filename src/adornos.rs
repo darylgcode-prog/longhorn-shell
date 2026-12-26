@@ -294,6 +294,7 @@ unsafe extern "system" fn wp(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
         }
         WM_RBUTTONUP => {
             let Some(t) = con(h, |a| a.t) else { return LRESULT(0) };
+            if t == T::Tsuno { crate::paseo::menu(h, false); return LRESULT(0); }
             let q = format!("Quitar {}", TIPOS.iter().find(|x| x.0 == t).unwrap().2);
             let _ = SetForegroundWindow(h);
             match ops::menu_simple(h, &[(&q, true), ("Widgets…", true)]) { Some(0) => { sacar(t); } Some(1) => menu(h), _ => {} }

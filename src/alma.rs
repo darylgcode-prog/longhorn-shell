@@ -48,7 +48,7 @@ pub fn guardar_alma() { if SUCIO.replace(false) { guardar("alma.json", &serde_js
 /// Empieza de cero: borra recuerdos, colección y todo lo demás.
 pub fn olvidar_todo() { A.set(Alma::default()); SUCIO.set(true); hoy_llego(); guardar_alma(); }
 /// Desde cualquier hilo: lo dice apenas pueda.
-pub fn anunciar(t: &str, h: Hacer) { COLA.lock().unwrap().push_back(Novedad { texto: t.into(), gesto: if h == Hacer::Actualizar { Gesto::Regalo } else { Gesto::Asombro }, hacer: h, ya: true }); }
+pub fn anunciar(t: &str, h: Hacer) { let h = if h == Hacer::Nada { Hacer::Avisado } else { h }; COLA.lock().unwrap().push_back(Novedad { texto: t.into(), gesto: if h == Hacer::Actualizar { Gesto::Regalo } else { Gesto::Asombro }, hacer: h, ya: true }); }
 fn hoy() -> (String, SYSTEMTIME) { let t = unsafe { GetLocalTime() }; (format!("{:04}-{:02}-{:02}", t.wYear, t.wMonth, t.wDay), t) }
 pub fn segundos() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()) }
 fn elegir(v: &[&str]) -> String {
@@ -142,6 +142,14 @@ pub fn pulso(quieto: u64, ocupado: bool, duerme: bool) -> Option<Novedad> {
     let n = notar(&musica, ocupado, turno)?;
     HABLO.set(s);
     Some(n)
+}
+/// Lo que no puede esperar a que Tsuno vuelva a verse: recordatorios y respuestas a lo que se pidió.
+pub fn sin_mostrar() -> Option<Novedad> {
+    if let Some(n) = recordatorio(segundos()) { return Some(n); }
+    if juego() { return None; }
+    let mut c = COLA.lock().unwrap();
+    let i = c.iter().position(|n| matches!(n.hacer, Hacer::Actualizar | Hacer::Avisado))?;
+    c.remove(i)
 }
 fn una_vez(k: &'static str) -> bool { AVISADO.with_borrow_mut(|a| a.insert(k)) }
 fn rearmar(k: &'static str) { AVISADO.with_borrow_mut(|a| { a.remove(k); }); }

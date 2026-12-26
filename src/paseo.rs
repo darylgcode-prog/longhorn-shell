@@ -500,6 +500,35 @@ fn dibujar(a: &mut T, s: f32, t: u64) {
 /// Delante de la barra, para que las piernas cuelguen sobre ella.
 fn subir(h: HWND) { unsafe { let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); } }
 
+/// La que camina está puesta y a la vista (una ventana maximizada o el modo juego la esconden).
+pub fn a_la_vista() -> bool { A.with(|a| a.try_borrow().map_or(true, |a| a.as_ref().is_some_and(|a| a.visible))) }
+/// El menú de Tsuno. Lo comparten la que camina (`propia`) y las quietas de la barra lateral y del escritorio.
+pub fn menu(h: HWND, propia: bool) {
+    use crate::efectos::{on, poner, K};
+    unsafe { let _ = SetForegroundWindow(h); }
+    let paseando = on(K::Paseo);
+    let bola = if BOLA.with_borrow(|b| b.is_some()) { "Guardar la pelota" } else { "Jugar a la pelota" };
+    let mut v = vec![("Conversar…", true), ("Darle una empanada", true), (bola, true), ("Cómo está y qué recuerda", true), ("", false)];
+    if propia { v.extend([("Siéntate un rato", true), ("Anda a pasear", true), ("", false), ("Guardar a Tsuno", true)]); }
+    else { v.push((if paseando { "Que deje de pasear" } else { "Que salga a pasear" }, true)); }
+    // si se le pide algo que se hace caminando, sale primero
+    let sale = || {
+        if !paseando { poner(K::Paseo, true); }
+        if tapada() { anime::decir("¡Voy! Minimiza la ventana y me ves"); if !anime::activo() { crate::aviso::mostrar("¡Voy! Minimiza la ventana y me ves", Hacer::Nada); } false } else { true }
+    };
+    match ops::menu_simple(h, &v) {
+        Some(0) => crate::charla::abrir_charla(0),
+        Some(1) => { if !paseando { poner(K::Paseo, true); } alimentar() }
+        Some(2) => if bola.starts_with("Guardar") || sale() { pelota() },
+        Some(3) => crate::charla::abrir_charla(1),
+        Some(5) if propia => editar(|a| { a.gesto.0 = Gesto::Ninguno; a.q = Q::Sentada; a.hasta = ya() + 180_000; }),
+        Some(5) if paseando => poner(K::Paseo, false),
+        Some(5) => { sale(); }
+        Some(6) => editar(|a| { a.q = if a.base != 0 { Q::Cae(0.0) } else { Q::Parada }; a.base = 0; a.hasta = 0; }),
+        Some(8) => poner(K::Paseo, false),
+        _ => {}
+    }
+}
 unsafe extern "system" fn wp(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     let con = |f: &mut dyn FnMut(&mut T)| A.with(|a| if let Ok(mut a) = a.try_borrow_mut() { if let Some(a) = a.as_mut() { f(a); } });
     match m {
@@ -560,22 +589,7 @@ unsafe extern "system" fn wp(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                 }
             }
         }
-        WM_RBUTTONUP => {
-            let _ = SetForegroundWindow(h);
-            match match ops::menu_simple(h, &[("Conversar…", true), ("Darle una empanada", true), (if BOLA.with_borrow(|b| b.is_some()) { "Guardar la pelota" } else { "Jugar a la pelota" }, true), ("Cómo está y qué recuerda", true), ("", false), ("Siéntate un rato", true), ("Anda a pasear", true), ("", false), ("Guardar a Tsuno", true)]) {
-                Some(0) => return { crate::charla::abrir_charla(0); LRESULT(0) },
-                Some(1) => return { alimentar(); LRESULT(0) },
-                Some(2) => return { pelota(); LRESULT(0) },
-                Some(3) => return { crate::charla::abrir_charla(1); LRESULT(0) },
-                Some(n) => Some(n - 5),
-                None => None,
-            } {
-                Some(0) => con(&mut |a| { a.gesto.0 = Gesto::Ninguno; a.q = Q::Sentada; a.hasta = ya() + 180_000; }),
-                Some(1) => con(&mut |a| { a.q = if a.base != 0 { Q::Cae(0.0) } else { Q::Parada }; a.base = 0; a.hasta = 0; }),
-                Some(3) => crate::efectos::poner(crate::efectos::K::Paseo, false),
-                _ => {}
-            }
-        }
+        WM_RBUTTONUP => menu(h, true),
         WM_CLOSE => {}
         _ => return DefWindowProcW(h, m, w, l),
     }

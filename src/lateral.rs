@@ -611,7 +611,7 @@ unsafe extern "system" fn wp(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             Some(Z::Fondos) => crate::fondos::abrir_ventana(),
             None => {}
         } }
-        WM_RBUTTONUP => match zona() { Some(Z::Cosa(i)) => { repisa::quitar(i); rep(); } _ => crate::barra::menu_colores() },
+        WM_RBUTTONUP => match zona() { Some(Z::Cosa(i)) => { repisa::quitar(i); rep(); } Some(Z::Mascota) => crate::paseo::menu(h, false), _ => crate::barra::menu_colores() },
         WM_DEVICECHANGE => RELEER.store(true, Relaxed),
         WM_DISPLAYCHANGE => if auto { colocar() } else if modo() == Modo::Fija { acoplar(h, ABE_RIGHT, grosor(), false) },
         x if x == WM_USER + 1 => match w.0 as u32 {

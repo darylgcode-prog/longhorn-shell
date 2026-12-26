@@ -57,6 +57,8 @@ Tiene energía, ánimo y cariño, y se guardan entre un día y otro. No se enfer
 
 - **Mimos:** pásale el mouse por la cabeza de lado a lado. Un clic la saluda.
 - **Clic derecho:** conversar, darle una empanada, jugar a la pelota (la pelota también se toma y se lanza), ver cómo está.
+- **La Tsuno quieta** de la barra lateral (modo anime) y del escritorio tiene el mismo menú, con «Que salga a pasear».
+- **Cuando no se ve** (ventana maximizada o guardada), los recordatorios y los avisos de versión llegan en un cartelito en la esquina.
 - **Mientras trabajas** se queda sentada o leyendo y habla poco; con el escritorio libre pasea, sigue el mouse y propone juegos.
 - **Lo que nota:** descargas terminadas, discos conectados, batería, procesador a tope, música, clima, carpetas muy llenas y si llevas mucho rato sin pausa. De Descargas y el Escritorio mira solo los nombres de los archivos, y no salen de tu computador.
 - **Regalos:** encuentra uno al día, hasta completar doce.

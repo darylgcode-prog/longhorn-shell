@@ -468,7 +468,7 @@ unsafe extern "system" fn wp(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
         WM_TIMER => match w.0 {
             3 => { let queda = ES.with(|e| { let mut d = e.destellos.borrow_mut(); d.retain(|x| x.1.elapsed().as_millis() < 700); !d.is_empty() }); if !queda { let _ = KillTimer(Some(h), 3); } repintar(); }
             n @ (20 | 21) => crate::mira::reloj(n),
-            _ => { mantener_oculta(); refrescar(); }
+            _ => { mantener_oculta(); refrescar(); if !crate::paseo::a_la_vista() { crate::aviso::pulso(); } }
         },
         // Windows avisa así cuando otro toma el mouse a mitad del arrastre
         WM_CAPTURECHANGED => { ES.with(|e| e.baja.set(None)); repintar(); }
