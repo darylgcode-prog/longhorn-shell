@@ -55,6 +55,14 @@ pub fn mueve() -> bool {
 }
 pub fn iniciar() {
     if primera_vez() { crate::adornos::sin_tsuno(); guardar_todo(); }
+    // una sola vez: quien viene de una versión vieja cambia la Tsuno quieta por la que camina y conversa
+    if leer("tsuno_viva.txt").is_none() {
+        guardar("tsuno_viva.txt", "1");
+        crate::adornos::sin_tsuno();
+        let _ = on(K::Paseo);
+        V[K::Paseo as usize].store(2, Relaxed);
+        guardar_todo();
+    }
     if on(K::Aurora) { crate::aurora::iniciar(); }
     if on(K::Paseo) { crate::paseo::iniciar(); }
     let _ = anime::activo();

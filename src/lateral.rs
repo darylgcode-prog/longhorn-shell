@@ -30,7 +30,7 @@ enum Z {
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum M { Reloj, Mascota, Clima, Calendario, Musica, Unidades, Sistema, Repisa, Tareas, Notas }
 const MODULOS: [(M, &str, &str, bool); 10] = [
-    (M::Reloj, "reloj", "Reloj", true), (M::Mascota, "mascota", "Tsuno", true), (M::Clima, "clima", "Clima", true), (M::Calendario, "calendario", "Calendario", true), (M::Musica, "musica", "Música", true),
+    (M::Reloj, "reloj", "Reloj", true), (M::Mascota, "mascota", "Tsuno quieta", true), (M::Clima, "clima", "Clima", true), (M::Calendario, "calendario", "Calendario", true), (M::Musica, "musica", "Música", true),
     (M::Unidades, "unidades", "Unidades", true), (M::Sistema, "sistema", "Sistema", true), (M::Repisa, "repisa", "Repisa", true), (M::Tareas, "tareas", "Tareas", true), (M::Notas, "notas", "Notas", false),
 ];
 /// Orden y visibilidad elegidos; los módulos nuevos de futuras versiones se agregan al final.
@@ -444,7 +444,7 @@ fn dibujar(g: &G, _: f32, h: f32) {
         for (m, _) in MODS.with_borrow(|v| v.clone()).into_iter().filter(|m| m.1) {
             y = match m {
                 M::Reloj => m_reloj(g, y, w, &t), M::Calendario => m_calendario(g, y, w, &t), M::Sistema => m_sistema(g, y, w, &mut dentro), M::Unidades => m_unidades(g, y, w, &mut dentro),
-                M::Mascota => if anime::activo() { m_mascota(g, y, w, &mut dentro) } else { y }, M::Clima => m_clima(g, y, w, &mut dentro), M::Musica => m_musica(g, y, w, &mut dentro),
+                M::Mascota => if anime::activo() && !crate::efectos::on(crate::efectos::K::Paseo) { m_mascota(g, y, w, &mut dentro) } else { y }, M::Clima => m_clima(g, y, w, &mut dentro), M::Musica => m_musica(g, y, w, &mut dentro),
                 M::Repisa => m_repisa(g, y, w, &mut dentro), M::Tareas => m_tareas(g, y, w, &mut dentro), M::Notas => m_notas(g, y, w, &mut dentro),
             };
         }
