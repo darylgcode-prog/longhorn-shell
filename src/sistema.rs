@@ -241,14 +241,17 @@ pub fn vidrio_ventana(h: HWND) {
 }
 pub fn redondear(h: HWND) { unsafe { let v = 2u32; let _ = DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, &v as *const _ as *const _, 4); } }
 
+pub fn quiere_titulos() -> bool { leer("titulos.txt").as_deref() != Some("0") }
+pub fn poner_titulos(si: bool) { guardar("titulos.txt", if si { "1" } else { "0" }); for v in ventanas() { tema_ventana(v, si); } crate::tema::renovar(); }
 /// Título azul en las ventanas ajenas (Windows 11 permite pedirlo por ventana).
 pub fn tema_ventana(h: HWND, si: bool) {
     unsafe {
         let pon = |a: DWMWINDOWATTRIBUTE, v: u32| { let _ = DwmSetWindowAttribute(h, a, &v as *const _ as *const _, 4); };
         let d = 0xFFFF_FFFFu32;
-        pon(DWMWA_CAPTION_COLOR, if si { crate::tema::bgr(0xFF456B94) } else { d });
+        let colina = crate::diseno::colina();
+        pon(DWMWA_CAPTION_COLOR, if si { crate::tema::bgr(if colina { 0xFF2468DE } else { 0xFF456B94 }) } else { d });
         pon(DWMWA_TEXT_COLOR, if si { 0x00FFFFFF } else { d });
-        pon(DWMWA_BORDER_COLOR, if si { crate::tema::bgr(0xFF243F60) } else { d });
+        pon(DWMWA_BORDER_COLOR, if si { crate::tema::bgr(if colina { 0xFF1D55CC } else { 0xFF243F60 }) } else { d });
     }
 }
 

@@ -138,6 +138,20 @@ struct F {
 thread_local! { static ACT: RefCell<Option<Rc<RefCell<F>>>> = const { RefCell::new(None) }; }
 fn de(h: HWND) -> Option<Rc<RefCell<F>>> { ACT.with_borrow(|a| a.clone()).filter(|f| f.try_borrow().map(|f| f.h == h).unwrap_or(true)) }
 
+/// El fondo puesto ahora, recortado a `w` x `h`.
+pub fn miniatura_actual(w: i32, h: i32) -> Option<Pix> {
+    let mut b = [0u16; 520];
+    unsafe { SystemParametersInfoW(SPI_GETDESKWALLPAPER, 520, Some(b.as_mut_ptr() as *mut _), Default::default()).ok()?; }
+    let p = String::from_utf16_lossy(&b[..b.iter().position(|c| *c == 0).unwrap_or(0)]);
+    if p.is_empty() { return None; }
+    let i = Pix::de_archivo(std::path::Path::new(&p), w.max(h) * 2)?;
+    let k = (w as f32 / i.w as f32).max(h as f32 / i.h as f32);
+    let i = i.reducir(((i.w as f32 * k).ceil() as i32).max(w), ((i.h as f32 * k).ceil() as i32).max(h));
+    let (x, y) = ((i.w - w) / 2, (i.h - h) / 2);
+    let mut o = Pix { w, h, d: Vec::with_capacity((w * h) as usize) };
+    for f in 0..h { let a = ((y + f) * i.w + x) as usize; o.d.extend_from_slice(&i.d[a..a + w as usize]); }
+    Some(o)
+}
 pub fn abrir_ventana() {
     unsafe {
         if let Some(f) = ACT.with_borrow(|a| a.clone()) { let h = f.borrow().h; let _ = ShowWindow(h, SW_RESTORE); let _ = SetForegroundWindow(h); return; }

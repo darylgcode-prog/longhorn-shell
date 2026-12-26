@@ -270,9 +270,10 @@ fn accion(q: Z) {
     match q {
         Z::Rapidos => PORTA.set(false),
         Z::Portapapeles => PORTA.set(true),
-        Z::Wifi | Z::Bluetooth | Z::Luz | Z::Ajustes | Z::Captura => {
+        Z::Ajustes => { cerrar(); crate::config::abrir_config(0) }
+        Z::Wifi | Z::Bluetooth | Z::Luz | Z::Captura => {
             cerrar();
-            abrir("explorer.exe", match q { Z::Wifi => "ms-settings:network-wifi", Z::Bluetooth => "ms-settings:bluetooth", Z::Luz => "ms-settings:nightlight", Z::Captura => "ms-screenclip:", _ => "ms-settings:" });
+            abrir("explorer.exe", match q { Z::Wifi => "ms-settings:network-wifi", Z::Bluetooth => "ms-settings:bluetooth", Z::Luz => "ms-settings:nightlight", _ => "ms-screenclip:" });
         }
         Z::Juego => barra::modo_juego(!juego()),
         Z::Anime => anime::activar(!anime::activo()),

@@ -18,6 +18,7 @@ mod charla;
 mod cielo;
 mod campo;
 mod clima;
+mod config;
 mod diseno;
 mod efectos;
 mod entrada;

@@ -505,7 +505,7 @@ impl E {
             6 => { let t = self.p().lugar.texto(); pp::poner_texto(&t); }
             7 => if let Some(d) = self.p().lugar.dir().cloned() { self.ef.push(Ef::Props(d)); },
             8 => if let Some(d) = self.p().lugar.dir().cloned() { self.personalizar(vec![d]); },
-            10 => abrir("explorer.exe", "ms-settings:"),
+            10 => crate::config::abrir_config(0),
             11 => abrir("explorer.exe", "ms-settings:appsfeatures"),
             12 => abrir("diskmgmt.msc", ""),
             13 => self.foco = Foco::Buscar,

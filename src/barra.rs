@@ -170,6 +170,7 @@ fn nuestro(q: &ancla::Quien) -> bool { std::env::current_exe().is_ok_and(|p| p.t
 
 fn repintar() { unsafe { let _ = InvalidateRect(Some(hwnd()), None, false); } }
 
+thread_local! { static DIALOGO: Cell<isize> = const { Cell::new(0) }; }
 fn refrescar() {
     let hs = ventanas();
     let act = unsafe { GetForegroundWindow() };
@@ -199,7 +200,12 @@ fn refrescar() {
         c
     });
     let listo = ES.with(|e| e.listo.replace(true));
-    for h in nuevas { tema_ventana(h, true); if listo { destellar(Z::Ventana(h.0 as isize)); } }
+    // los cuadros de diálogo no salen en la barra, pero también llevan título
+    if quiere_titulos() && !hs.contains(&act) && !act.is_invalid() && DIALOGO.replace(act.0 as isize) != act.0 as isize {
+        let ajena = unsafe { let mut p = 0; GetWindowThreadProcessId(act, Some(&mut p)); p != std::process::id() && GetWindowLongW(act, GWL_STYLE) as u32 & WS_CAPTION.0 == WS_CAPTION.0 };
+        if ajena { tema_ventana(act, true); }
+    }
+    for h in nuevas { if quiere_titulos() { tema_ventana(h, true); } if listo { destellar(Z::Ventana(h.0 as isize)); } }
     if cambio { repintar(); }
 }
 
@@ -379,6 +385,7 @@ fn menu_barra() {
         (5, "Barra lateral al acercar el mouse al borde", lateral::modo() == lateral::Modo::Auto),
         (18, "Sin barra lateral", lateral::modo() == lateral::Modo::Nunca),
         (0, "", false),
+        (22, "Configuración…", false),
         (6, "Colores…", false),
         (10, "Modo anime", anime::activo()),
         (11, "Modo juego", juego()),
@@ -409,6 +416,7 @@ fn menu_barra() {
         14 => crate::escritorio::elegir(!crate::escritorio::activo()),
         15 => menu_widgets(),
         16 => menu_movimiento(),
+        22 => crate::config::abrir_config(0),
         21 => crate::diseno::abrir_selector(),
         19 => crate::charla::abrir_charla(0),
         20 => crate::renueva::buscar_ahora(),

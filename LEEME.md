@@ -24,6 +24,12 @@ Clic derecho en la barra > «Diseño: Longhorn o XP moderno…». Cambia al inst
 
 Al volver a Longhorn se recuperan el color y el fondo que tenías, salvo que hayas elegido otros entretanto.
 
+## Configuración
+
+Inicio > «Configuración», o clic derecho en la barra. Lo de Longhorn (diseño, color, barra lateral, efectos, Tsuno), el volumen y el brillo se cambian ahí mismo. Lo de Windows (Wi-Fi, cuentas, privacidad, actualizaciones…) abre su página oficial. Se puede escribir para buscar. La de Windows sigue en «Abrir la de Windows» y con Win+I.
+
+«Pintar los títulos de los programas» colorea la barra de título de los programas que usan la normal de Windows. Los que dibujan la suya, como los navegadores, no cambian.
+
 ## Buscador de Inicio
 
 Abre Inicio y escribe:
