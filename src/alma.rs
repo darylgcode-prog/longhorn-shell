@@ -145,6 +145,8 @@ pub fn pulso(quieto: u64, ocupado: bool, duerme: bool) -> Option<Novedad> {
 }
 /// Lo que no puede esperar a que Tsuno vuelva a verse: recordatorios y respuestas a lo que se pidió.
 pub fn sin_mostrar() -> Option<Novedad> {
+    // en medio de un juego no se pone nada encima: se guarda para el final
+    if juego_solo() { return None; }
     if let Some(n) = recordatorio(segundos()) { return Some(n); }
     if juego() { return None; }
     let mut c = COLA.lock().unwrap();
@@ -251,5 +253,5 @@ fn recordatorio(s: u64) -> Option<Novedad> {
     crate::sonidos::tocar(crate::sonidos::S::Aviso);
     // si el equipo estaba apagado a esa hora, igual lo dice
     let tarde = s > c + 600;
-    Some(Novedad { texto: format!("{}{q}", if tarde { "Se me pasó por estar apagada: " } else { "¡Acuérdate! " }), gesto: Gesto::Asombro, hacer: Hacer::Avisado, ya: true })
+    Some(Novedad { texto: format!("{}{q}", if tarde { "Te lo tenía guardado: " } else { "¡Acuérdate! " }), gesto: Gesto::Asombro, hacer: Hacer::Avisado, ya: true })
 }

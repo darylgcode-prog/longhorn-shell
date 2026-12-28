@@ -149,7 +149,7 @@ fn contenido(g: &G, w: f32, h: f32) {
     if porta { lista_copias(g, w, h, &mut z); ZONAS.set(z); return; }
 
     let tejas: [(&str, &str, Z, bool); 6] = [("Wi-Fi", "Abrir", Z::Wifi, false), ("Bluetooth", "Abrir", Z::Bluetooth, false), ("Luz nocturna", "Abrir", Z::Luz, false),
-        ("Modo juego", if juego() { "Activado" } else { "Apagado" }, Z::Juego, juego()), ("Captura", "Recortar pantalla", Z::Captura, false), ("Modo anime", if anime::activo() { "Activado" } else { "Apagado" }, Z::Anime, anime::activo())];
+        ("Modo juego", if juego_a_mano() { "Activado" } else { "Apagado" }, Z::Juego, juego_a_mano()), ("Captura", "Recortar pantalla", Z::Captura, false), ("Modo anime", if anime::activo() { "Activado" } else { "Apagado" }, Z::Anime, anime::activo())];
     let an = (w - 24.0 - 8.0) / 2.0;
     for (i, (t, d, q, act)) in tejas.into_iter().enumerate() {
         let a = r(12.0 + (i % 2) as f32 * (an + 8.0), 56.0 + (i / 2) as f32 * 58.0, an, 50.0);
@@ -275,7 +275,7 @@ fn accion(q: Z) {
             cerrar();
             abrir("explorer.exe", match q { Z::Wifi => "ms-settings:network-wifi", Z::Bluetooth => "ms-settings:bluetooth", Z::Luz => "ms-settings:nightlight", _ => "ms-screenclip:" });
         }
-        Z::Juego => barra::modo_juego(!juego()),
+        Z::Juego => barra::modo_juego(!juego_a_mano()),
         Z::Anime => anime::activar(!anime::activo()),
         Z::Mudo => if let Some((v, m)) = VOL.get() { medios::silenciar(!m); VOL.set(Some((v, !m))); },
         Z::Musica(o) => medios::mandar(o),

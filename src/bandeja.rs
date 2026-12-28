@@ -177,7 +177,7 @@ unsafe extern "system" fn wp(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
 }
 /// Se mantiene delante de la barra de Windows y olvida los iconos de programas cerrados.
 unsafe fn primero(h: HWND) {
-    if FindWindowW(w!("Shell_TrayWnd"), None).ok() != Some(h) { let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE); }
+    if !juego_solo() && FindWindowW(w!("Shell_TrayWnd"), None).ok() != Some(h) { let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE); }
     let mut v = ICONOS.lock().unwrap();
     let n = v.len();
     v.retain(|i| IsWindow(Some(HWND(i.h as *mut _))).as_bool());

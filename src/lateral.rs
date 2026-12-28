@@ -150,12 +150,15 @@ fn cambiar(m: Modo) {
 pub fn poner(m: Modo) { cambiar(m); guardar("lateral.txt", match m { Modo::Nunca => "0", Modo::Fija => "1", Modo::Auto => "2" }); }
 /// El modo juego la esconde sin olvidar cómo estaba.
 pub fn pausa(si: bool) { if si { ANTES.set(Some(modo())); cambiar(Modo::Nunca); } else if let Some(m) = ANTES.take() { cambiar(m); } }
+/// Después de un cambio de resolución.
+pub fn acomodar() { match modo() { Modo::Auto => colocar(), Modo::Fija => acoplar(H.get(), ABE_RIGHT, grosor(), false), _ => {} } }
 pub fn reacoplar() { if modo() == Modo::Fija { acoplar(H.get(), ABE_RIGHT, grosor(), true); } }
 pub fn quitar() { if modo() == Modo::Fija { desacoplar(H.get()); } }
 /// Con un juego o video a pantalla completa, el filo tampoco debe estorbar.
 pub fn pantalla_completa(si: bool) {
-    let si = si && pantalla_llena();
     COMPLETA.set(si);
+    // oculta sigue reservando su lugar: así no se mueve ninguna otra ventana
+    if modo() == Modo::Fija { unsafe { let _ = SetWindowPos(H.get(), Some(if si { HWND_BOTTOM } else { HWND_TOPMOST }), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | if si { SWP_HIDEWINDOW } else { SWP_SHOWWINDOW }); } }
     if modo() == Modo::Auto { ASOMA.set((0.0, false)); unsafe { let _ = ShowWindow(H.get(), if si { SW_HIDE } else { SW_SHOWNOACTIVATE }); } colocar(); }
 }
 /// Posición en modo automático: solo un filo, salvo cuando asoma.
@@ -544,7 +547,7 @@ unsafe extern "system" fn wp(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             }
             T_FILO => {
                 if !auto { let _ = KillTimer(Some(h), T_FILO); return LRESULT(0); }
-                if COMPLETA.get() { if pantalla_llena() { return LRESULT(0); } COMPLETA.set(false); let _ = ShowWindow(h, SW_SHOWNOACTIVATE); colocar(); }
+                if juego_solo() { return LRESULT(0); }
                 if hacia { return LRESULT(0); }
                 let mut p = POINT::default();
                 let _ = GetCursorPos(&mut p);
@@ -558,7 +561,7 @@ unsafe extern "system" fn wp(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                 if ROCE.get() >= 3 { ROCE.set(0); let _ = ShowWindow(h, SW_SHOWNOACTIVATE); let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); mover(true); }
             }
             T_PARPADEO => { let _ = KillTimer(Some(h), T_PARPADEO); PARPADEA.set(false); rep(); }
-            _ => { if modo() != Modo::Nunca || crate::escritorio::activo() { cpu(); } if modo() != Modo::Nunca {
+            _ => { if COMPLETA.get() { return LRESULT(0); } if modo() != Modo::Nunca || crate::escritorio::activo() { cpu(); } if modo() != Modo::Nunca {
                 if anime::activo() && GetTickCount64() / 1000 % 4 == 0 { PARPADEA.set(true); SetTimer(Some(h), T_PARPADEO, 160, None); }
                 if auto && v == 0.0 && !COMPLETA.get() { colocar(); }
                 // por si el mouse se fue sin que Windows avisara
@@ -613,13 +616,8 @@ unsafe extern "system" fn wp(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
         } }
         WM_RBUTTONUP => match zona() { Some(Z::Cosa(i)) => { repisa::quitar(i); rep(); } Some(Z::Mascota) => crate::paseo::menu(h, false), _ => crate::barra::menu_colores() },
         WM_DEVICECHANGE => RELEER.store(true, Relaxed),
-        WM_DISPLAYCHANGE => if auto { colocar() } else if modo() == Modo::Fija { acoplar(h, ABE_RIGHT, grosor(), false) },
         x if x == WM_USER + 1 => match w.0 as u32 {
-            ABN_POSCHANGED => if modo() == Modo::Fija { acoplar(h, ABE_RIGHT, grosor(), false); },
-            ABN_FULLSCREENAPP => {
-                let z = if l.0 != 0 && pantalla_llena() { HWND_BOTTOM } else { HWND_TOPMOST };
-                let _ = SetWindowPos(h, Some(z), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-            }
+            ABN_POSCHANGED => if modo() == Modo::Fija && !juego_solo() { acoplar(h, ABE_RIGHT, grosor(), false); },
             _ => {}
         },
         _ => return DefWindowProcW(h, m, w, l),

@@ -171,6 +171,46 @@ fn nuestro(q: &ancla::Quien) -> bool { std::env::current_exe().is_ok_and(|p| p.t
 fn repintar() { unsafe { let _ = InvalidateRect(Some(hwnd()), None, false); } }
 
 thread_local! { static DIALOGO: Cell<isize> = const { Cell::new(0) }; }
+/// Con un juego delante, o algo a pantalla completa, Longhorn se queda quieto. Devuelve true si además tapa la pantalla.
+fn vigilar_juego() -> bool {
+    let f = unsafe { GetForegroundWindow() };
+    let ahora = pantalla_llena() || juego_exclusivo();
+    // dos lecturas seguidas: así un recorte de pantalla o un cambio de ventana no hace parpadear las barras
+    let lleno = ahora && (SEGUIDAS.get() >= 1 || LLENO.get()) && { let mut p = 0; unsafe { GetWindowThreadProcessId(f, Some(&mut p)); } let n = programa_de(p).to_lowercase(); !(n.ends_with("\\snippingtool.exe") || n.ends_with("\\screenclippinghost.exe") || n.ends_with("\\lockapp.exe")) };
+    SEGUIDAS.set(if ahora { SEGUIDAS.get() + 1 } else { 0 });
+    #[cfg(feature = "volcar")]
+    unsafe { let mut q = RECT::default(); let _ = GetWindowRect(f, &mut q); let mut p = 0; GetWindowThreadProcessId(f, Some(&mut p)); crate::transicion::traza(&format!("juego lleno={lleno} de_juego={} solo={} {:?} {} {}", es_de_juego(f), juego_solo(), (q.left, q.top, q.right, q.bottom), titulo(f), programa_de(p))); }
+    if lleno || es_de_juego(f) {
+        FUERA.set(0);
+        if !juego_solo() {
+            poner_juego_solo(true);
+            // si alcanzó a pintarse cuando aún tenía marco, se deja como venía
+            if quiere_titulos() { tema_ventana(f, false); ES.with(|e| e.tema.borrow_mut().retain(|x| *x != f.0 as isize)); }
+            pista(None);
+            anime::petalos(false);
+        }
+        if LLENO.replace(lleno) != lleno { al_fondo(lleno); }
+    } else if juego_solo() {
+        // espera un par de segundos: los juegos cambian de ventana varias veces al partir
+        FUERA.set(FUERA.get() + 1);
+        if FUERA.get() >= 5 {
+            poner_juego_solo(false);
+            anime::petalos(anime::activo() && !juego());
+            if LLENO.replace(false) { al_fondo(false); }
+            // si el juego cambió la resolución, recién ahora se acomoda todo
+            if ACOMODAR.replace(false) { acomodar(); }
+            repintar();
+        }
+    }
+    LLENO.get()
+}
+/// Las barras se van detrás del juego, o vuelven a su lugar.
+fn al_fondo(si: bool) {
+    lateral::pantalla_completa(si);
+    unsafe { let _ = SetWindowPos(hwnd(), Some(if si { HWND_BOTTOM } else { HWND_TOPMOST }), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | if si { SWP_HIDEWINDOW } else { SWP_SHOWWINDOW }); }
+}
+fn acomodar() { let s = ES.with(|e| e.s.get()); acoplar(hwnd(), ABE_BOTTOM, (ALTO * s) as i32, false); lateral::acomodar(); crate::escritorio::acomodar(); }
+thread_local! { static FUERA: Cell<u32> = const { Cell::new(0) }; static SEGUIDAS: Cell<u32> = const { Cell::new(0) }; static LLENO: Cell<bool> = const { Cell::new(false) }; static ACOMODAR: Cell<bool> = const { Cell::new(false) }; }
 fn refrescar() {
     let hs = ventanas();
     let act = unsafe { GetForegroundWindow() };
@@ -202,10 +242,10 @@ fn refrescar() {
     let listo = ES.with(|e| e.listo.replace(true));
     // los cuadros de diálogo no salen en la barra, pero también llevan título
     if quiere_titulos() && !hs.contains(&act) && !act.is_invalid() && DIALOGO.replace(act.0 as isize) != act.0 as isize {
-        let ajena = unsafe { let mut p = 0; GetWindowThreadProcessId(act, Some(&mut p)); p != std::process::id() && GetWindowLongW(act, GWL_STYLE) as u32 & WS_CAPTION.0 == WS_CAPTION.0 };
+        let ajena = unsafe { let mut p = 0; GetWindowThreadProcessId(act, Some(&mut p)); p != std::process::id() && con_titulo(act) };
         if ajena { tema_ventana(act, true); }
     }
-    for h in nuevas { if quiere_titulos() { tema_ventana(h, true); } if listo { destellar(Z::Ventana(h.0 as isize)); } }
+    for h in nuevas { if quiere_titulos() && con_titulo(h) { tema_ventana(h, true); } if listo { destellar(Z::Ventana(h.0 as isize)); } }
     if cambio { repintar(); }
 }
 
@@ -388,7 +428,7 @@ fn menu_barra() {
         (22, "Configuración…", false),
         (6, "Colores…", false),
         (10, "Modo anime", anime::activo()),
-        (11, "Modo juego", juego()),
+        (11, "Modo juego", juego_a_mano()),
         (12, "Elegir fondo de pantalla…", false),
         (21, "Diseño: Longhorn o XP moderno…", false),
         (13, "Efecto al cambiar el fondo…", false),
@@ -423,7 +463,7 @@ fn menu_barra() {
         17 => crate::escritorio::ocultar_iconos(!crate::escritorio::ocultos()),
         12 => crate::fondos::abrir_ventana(),
         10 => anime::activar(!anime::activo()),
-        11 => modo_juego(!juego()),
+        11 => modo_juego(!juego_a_mano()),
         2 => poner_fondo(if fondo_tipo() == Some("longhorn") { None } else { Some("longhorn") }),
         7 => { let q = !quiere_carpetas(); guardar("carpetas.txt", if q { "1" } else { "0" }); carpetas(q); }
         3 => elegir_inicio(!inicio_auto()),
@@ -434,7 +474,7 @@ fn menu_barra() {
 }
 /// Apaga lo que gasta o distrae: barra lateral, pétalos y consultas frecuentes.
 pub fn modo_juego(si: bool) {
-    if si == juego() { return; }
+    if si == juego_a_mano() { return; }
     poner_juego(si);
     lateral::pausa(si);
     anime::petalos(anime::activo() && !si);
@@ -476,7 +516,8 @@ unsafe extern "system" fn wp(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
         WM_TIMER => match w.0 {
             3 => { let queda = ES.with(|e| { let mut d = e.destellos.borrow_mut(); d.retain(|x| x.1.elapsed().as_millis() < 700); !d.is_empty() }); if !queda { let _ = KillTimer(Some(h), 3); } repintar(); }
             n @ (20 | 21) => crate::mira::reloj(n),
-            _ => { mantener_oculta(); refrescar(); if !crate::paseo::a_la_vista() { crate::aviso::pulso(); } }
+            40 => { let _ = KillTimer(Some(h), 40); if vigilar_juego() { ACOMODAR.set(true); } else { acomodar(); } }
+            _ => if !vigilar_juego() { mantener_oculta(); refrescar(); if !crate::paseo::a_la_vista() { crate::aviso::pulso(); } }
         },
         // Windows avisa así cuando otro toma el mouse a mitad del arrastre
         WM_CAPTURECHANGED => { ES.with(|e| e.baja.set(None)); repintar(); }
@@ -584,17 +625,12 @@ unsafe extern "system" fn wp(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
         x if x == WM_USER + 12 => PostQuitMessage(0),
         // avisos de Windows a las barras acopladas
         x if x == WM_USER + 1 => match w.0 as u32 {
-            ABN_POSCHANGED => { let s = ES.with(|e| e.s.get()); acoplar(h, ABE_BOTTOM, (ALTO * s) as i32, false); }
-            ABN_FULLSCREENAPP => {
-                let llena = l.0 != 0 && pantalla_llena();
-                lateral::pantalla_completa(llena);
-                anime::petalos(!llena && anime::activo() && !juego());
-                let z = if llena { HWND_BOTTOM } else { HWND_TOPMOST };
-                let _ = SetWindowPos(h, Some(z), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-            }
+            ABN_POSCHANGED => if juego_solo() { ACOMODAR.set(true); } else { let s = ES.with(|e| e.s.get()); acoplar(h, ABE_BOTTOM, (ALTO * s) as i32, false); }
+            ABN_FULLSCREENAPP => { vigilar_juego(); }
             _ => {}
         },
-        WM_DISPLAYCHANGE => { let s = ES.with(|e| e.s.get()); acoplar(h, ABE_BOTTOM, (ALTO * s) as i32, false); }
+        // puede ser un juego cambiando la resolución: se mira primero, y con calma
+        WM_DISPLAYCHANGE => { SetTimer(Some(h), 40, 1200, None); }
         WM_ENDSESSION => { if w.0 != 0 { crate::explorador::guardar_todo(); restaurar(); } }
         // el explorador de Windows se reinició: volver a ocultar su barra
         x if x != 0 && x == ES.with(|e| e.creada.get()) => {

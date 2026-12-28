@@ -31,11 +31,12 @@ pub fn pantalla_llena() -> bool {
         let mut c = [0u16; 32];
         let n = GetClassNameW(f, &mut c) as usize;
         let c = String::from_utf16_lossy(&c[..n]);
-        if c == "Progman" || c == "WorkerW" || c.starts_with("Longhorn") { return false; }
+        // Alt+Tab, la vista de tareas y el menú de Windows también tapan todo, pero no son un juego
+        if matches!(c.as_str(), "Progman" | "WorkerW" | "XamlExplorerHostIslandWindow" | "MultitaskingViewFrame" | "ForegroundStaging" | "TaskSwitcherWnd") || c.starts_with("Longhorn") { return false; }
         let mut q = RECT::default();
         let _ = GetWindowRect(f, &mut q);
-        // maximizada no es lo mismo: esa respeta las barras
-        !IsZoomed(f).as_bool() && q.left <= 0 && q.top <= 0 && q.right >= GetSystemMetrics(SM_CXSCREEN) && q.bottom >= GetSystemMetrics(SM_CYSCREEN)
+        // una maximizada común respeta nuestra barra y no llega hasta abajo
+        q.left <= 0 && q.top <= 0 && q.right >= GetSystemMetrics(SM_CXSCREEN) && q.bottom >= GetSystemMetrics(SM_CYSCREEN)
     }
 }
 /// Le dice a Windows que esta ventana grande no es un programa a pantalla completa.
@@ -242,7 +243,7 @@ pub fn vidrio_ventana(h: HWND) {
 pub fn redondear(h: HWND) { unsafe { let v = 2u32; let _ = DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, &v as *const _ as *const _, 4); } }
 
 pub fn quiere_titulos() -> bool { leer("titulos.txt").as_deref() != Some("0") }
-pub fn poner_titulos(si: bool) { guardar("titulos.txt", if si { "1" } else { "0" }); for v in ventanas() { tema_ventana(v, si); } crate::tema::renovar(); }
+pub fn poner_titulos(si: bool) { guardar("titulos.txt", if si { "1" } else { "0" }); for v in ventanas() { if !si || con_titulo(v) { tema_ventana(v, si); } } crate::tema::renovar(); }
 /// Título azul en las ventanas ajenas (Windows 11 permite pedirlo por ventana).
 pub fn tema_ventana(h: HWND, si: bool) {
     unsafe {
@@ -402,7 +403,37 @@ pub fn relevar() {
 }
 
 static JUEGO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-pub fn juego() -> bool { JUEGO.load(std::sync::atomic::Ordering::Relaxed) }
+static AUTO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Modo juego puesto a mano, o algo a pantalla completa: Longhorn no dibuja, no suena ni toca nada.
+pub fn juego() -> bool { juego_a_mano() || juego_solo() }
+pub fn juego_a_mano() -> bool { JUEGO.load(std::sync::atomic::Ordering::Relaxed) }
+pub fn juego_solo() -> bool { AUTO.load(std::sync::atomic::Ordering::Relaxed) }
+pub fn poner_juego_solo(si: bool) { AUTO.store(si, std::sync::atomic::Ordering::Relaxed); }
+/// Un juego en pantalla completa exclusiva, según Windows.
+pub fn juego_exclusivo() -> bool { unsafe { windows::Win32::UI::Shell::SHQueryUserNotificationState().is_ok_and(|e| e == windows::Win32::UI::Shell::QUNS_RUNNING_D3D_FULL_SCREEN) } }
+/// Programas instalados en las carpetas de las tiendas de juegos.
+pub fn ruta_de_juego(p: &str) -> bool {
+    let p = p.to_lowercase();
+    ["\\steamapps\\common\\", "\\epic games\\", "\\riot games\\", "\\xboxgames\\", "\\gog games\\", "\\gog galaxy\\games\\", "\\ea games\\", "\\origin games\\", "\\ubisoft game launcher\\games\\", "\\rockstar games\\", "\\battlestate games\\", "\\hoyoplay\\games\\", "\\roblox\\versions\\", "\\games\\", "\\juegos\\"].iter().any(|x| p.contains(x)) && !p.contains("\\launcher\\")
+}
+pub fn es_de_juego(h: HWND) -> bool {
+    thread_local! { static VISTOS: std::cell::RefCell<Vec<(isize, u32, bool)>> = const { std::cell::RefCell::new(Vec::new()) }; }
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(h, Some(&mut pid)); }
+    if pid == 0 || pid == std::process::id() { return false; }
+    if let Some(v) = VISTOS.with_borrow(|v| v.iter().find(|v| v.0 == h.0 as isize && v.1 == pid).map(|v| v.2)) { return v; }
+    let r = ruta_de_juego(&programa_de(pid));
+    VISTOS.with_borrow_mut(|v| { if v.len() > 200 { v.drain(..100); } v.push((h.0 as isize, pid, r)); });
+    r
+}
+/// Solo se le pinta el título a quien tiene uno normal: nunca a un juego sin marco.
+pub fn con_titulo(h: HWND) -> bool {
+    unsafe {
+        let mut q = RECT::default();
+        let _ = GetWindowRect(h, &mut q);
+        GetWindowLongW(h, GWL_STYLE) as u32 & WS_CAPTION.0 == WS_CAPTION.0 && !es_de_juego(h) && !(q.left <= 0 && q.top <= 0 && q.right >= GetSystemMetrics(SM_CXSCREEN) && q.bottom >= GetSystemMetrics(SM_CYSCREEN))
+    }
+}
 pub fn poner_juego(si: bool) { JUEGO.store(si, std::sync::atomic::Ordering::Relaxed); }
 
 /// Fondo nuestro que está puesto ahora.

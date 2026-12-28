@@ -423,6 +423,7 @@ thread_local! { static MOVIENDO: Cell<bool> = const { Cell::new(false) }; }
 pub unsafe fn quieta(l: LPARAM) { if !MOVIENDO.get() { (*(l.0 as *mut WINDOWPOS)).flags |= SWP_NOZORDER; } }
 /// Tras un cambio de aspecto de una carpeta.
 pub fn refrescar() { con(|e| e.todo()); }
+pub fn acomodar() { if activo() { recolocar(); } }
 pub fn recolocar() {
     let a = area();
     con(|e| if e.area != a { e.area = a; e.acomodar(); e.todo(); });
@@ -617,7 +618,7 @@ unsafe extern "system" fn wp(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             2 => { let _ = KillTimer(Some(h), 2); refrescar(); }
             _ => if !juego() { recolocar(); mantener(); con(|e| if e.version != tema::version() { e.version = tema::version(); e.todo(); }); adornos::latido(); },
         },
-        WM_DISPLAYCHANGE | WM_SETTINGCHANGE => { recolocar(); return DefWindowProcW(h, m, w, l); }
+        WM_DISPLAYCHANGE | WM_SETTINGCHANGE => { if m == WM_SETTINGCHANGE && !juego_solo() { recolocar(); } return DefWindowProcW(h, m, w, l); }
         WM_WINDOWPOSCHANGING => quieta(l),
         WM_MOUSEMOVE => {
             let (x, y) = p();

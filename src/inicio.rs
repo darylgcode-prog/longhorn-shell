@@ -203,7 +203,7 @@ fn orden(o: &str) {
         "tsuno" => alterna(crate::efectos::K::Paseo),
         "sonidos" => alterna(crate::efectos::K::Sonidos),
         "anime" => crate::anime::activar(!crate::anime::activo()),
-        "juego" => barra::modo_juego(!juego()),
+        "juego" => barra::modo_juego(!juego_a_mano()),
         "lateral" => { use crate::lateral::*; poner(if modo() == Modo::Fija { Modo::Auto } else { Modo::Fija }) }
         "escritorio" => crate::escritorio::elegir(!crate::escritorio::activo()),
         "charla" => crate::charla::abrir_charla(0),

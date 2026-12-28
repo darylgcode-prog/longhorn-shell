@@ -157,7 +157,7 @@ fn local(t: &str) -> Option<String> {
     if es(&["siguiente", "siguiente cancion", "pasa la cancion", "otra cancion", "cambia la cancion"]) { medios::mandar(medios::Orden::Siguiente); return Some("¡La que sigue!".into()); }
     if es(&["anterior", "cancion anterior", "vuelve a la anterior"]) { medios::mandar(medios::Orden::Anterior); return Some("Volvamos.".into()); }
     if b.contains("volumen") { if let Some(n) = b.split_whitespace().filter_map(|x| x.trim_end_matches('%').parse::<f32>().ok()).next().filter(|n| *n <= 100.0) { medios::poner_volumen(n / 100.0); return Some(format!("Volumen al {n:.0}%.")); } }
-    if tiene(&["modo juego"]) { barra::modo_juego(!juego()); return Some(if juego() { "Modo juego puesto. ¡Suerte!" } else { "Modo juego apagado." }.into()); }
+    if tiene(&["modo juego"]) { barra::modo_juego(!juego_a_mano()); return Some(if juego_a_mano() { "Modo juego puesto. ¡Suerte!" } else { "Modo juego apagado." }.into()); }
     if tiene(&["modo anime"]) { anime::activar(!anime::activo()); return Some(if anime::activo() { "¡Pétalos!" } else { "Modo anime apagado." }.into()); }
     if tiene(&["aurora"]) && b.split_whitespace().count() < 6 { use crate::efectos::*; poner(K::Aurora, !on(K::Aurora)); return Some(if on(K::Aurora) { "Mira hacia el fondo…" } else { "Aurora apagada." }.into()); }
     if tiene(&["cambia el fondo", "cambiar el fondo", "otro fondo"]) { crate::fondos::abrir_ventana(); return Some("Elige el que más te guste.".into()); }

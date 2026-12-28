@@ -24,6 +24,12 @@ Clic derecho en la barra > «Diseño: Longhorn o XP moderno…». Cambia al inst
 
 Al volver a Longhorn se recuperan el color y el fondo que tenías, salvo que hayas elegido otros entretanto.
 
+## Juegos
+
+Al abrir un juego, Longhorn se aparta solo: con el juego delante se detienen Tsuno, los pétalos, la Aurora, los sonidos y los avisos, y a pantalla completa además se ocultan las barras. Vuelve todo un par de segundos después de salir. Los recordatorios que se cumplan mientras juegas llegan al final.
+
+Reconoce cualquier cosa a pantalla completa y los juegos en ventana instalados con Steam, Epic, Riot, Xbox, GOG, EA, Ubisoft, Rockstar, HoYoPlay y Roblox, o en una carpeta «Games» o «Juegos». A esos nunca les pinta el título. «Modo juego» sigue estando para ponerlo a mano.
+
 ## Configuración
 
 Inicio > «Configuración», o clic derecho en la barra. Lo de Longhorn (diseño, color, barra lateral, efectos, Tsuno), el volumen y el brillo se cambian ahí mismo. Lo de Windows (Wi-Fi, cuentas, privacidad, actualizaciones…) abre su página oficial. Se puede escribir para buscar. La de Windows sigue en «Abrir la de Windows» y con Win+I.

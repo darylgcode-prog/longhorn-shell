@@ -75,7 +75,7 @@ fn pagina(p: usize) -> Vec<C> {
             ms("Energía y batería", "Suspensión y ahorro", 15, "ms-settings:powersleep"),
             ms("Almacenamiento", "Qué ocupa espacio y limpieza de Windows", 16, "ms-settings:storagesense"),
             c("Administrador de tareas", "Qué está usando el equipo", 1, Abre("taskmgr.exe")),
-            c("Modo juego", "Quita efectos y barras mientras juegas", 17, Alterna(juego, barra::modo_juego)),
+            c("Modo juego", "Quita efectos y barras mientras juegas", 17, Alterna(juego_a_mano, barra::modo_juego)),
             c("Panel de control clásico", "El de toda la vida", 1, Abre("control.exe")),
         ],
         2 => vec![
