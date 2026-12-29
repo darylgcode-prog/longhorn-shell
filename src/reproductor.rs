@@ -1,14 +1,18 @@
 //! Reproductor de video y música para incrustar en otra ventana (el visor o la vista previa).
-//! Decodifica Windows (Media Foundation), con su aceleración por hardware.
+//! Decodifica Windows (Media Engine, sobre Direct3D 11), con su aceleración por hardware.
+//! Antes se usaba MFPlay, que dibuja con EVR y Direct3D 9: en equipos con dos tarjetas gráficas se caía dentro de
+//! d3d9.dll y se llevaba todo Longhorn.
 use crate::{explorador::vista::{boton_nav, pildora}, gfx::*, imagenes::{self, Tipo}, sistema::*};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use windows::core::*;
 use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
+use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Media::MediaFoundation::*;
-use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
+use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
 use windows::Win32::System::LibraryLoader::*;
 use windows::Win32::System::Power::*;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
@@ -37,7 +41,12 @@ enum Z { Play, Ant, Sig, Pista, Vel, Ciclo, Mudo, Vol, Completa }
 enum Est { Abriendo, Listo, Error }
 
 struct C {
-    h: HWND, pant: HWND, barra: HWND, padre: HWND, s: f32, pl: Option<IMFPMediaPlayer>, ruta: PathBuf, est: Est, video: bool,
+    h: HWND, pant: HWND, barra: HWND, padre: HWND, s: f32, pl: Option<IMFMediaEngine>,
+    /// Donde dibuja Direct3D. Es una ventana aparte, nueva para cada video: sobre ella ya no se puede pintar con GDI.
+    cuadro: Option<HWND>,
+    /// Distingue los avisos de este archivo de los que quedaron en cola del anterior.
+    turno: u32, suave: bool, retomar: f64,
+    ruta: PathBuf, est: Est, video: bool,
     dur: f64, pos: f64, anda: bool, fin: bool, vol: f32, mudo: bool, vel: f32, ciclo: bool, lista: bool, completa: bool, raton: u64, vista: bool,
     zonas: Vec<(R, Z)>, sobre: Option<Z>, arr: Option<Z>, 
 }
@@ -46,20 +55,65 @@ thread_local! { static CS: RefCell<Vec<Rep>> = const { RefCell::new(vec![]) }; }
 fn de(h: HWND) -> Option<Rep> { CS.with(|c| c.borrow().iter().find(|x| x.try_borrow().is_ok_and(|x| x.h == h || x.pant == h || x.barra == h)).cloned()) }
 fn tick() -> u64 { unsafe { windows::Win32::System::SystemInformation::GetTickCount64() } }
 
-#[implement(IMFPMediaPlayerCallback)]
-struct Aviso(isize);
-impl IMFPMediaPlayerCallback_Impl for Aviso_Impl {
-    fn OnMediaPlayerEvent(&self, e: *const MFP_EVENT_HEADER) {
-        if e.is_null() { return; }
-        unsafe { let _ = PostMessageW(Some(HWND(self.0 as *mut _)), WM_EVENTO, WPARAM((*e).eEventType.0 as usize), LPARAM((*e).hrEvent.0 as isize)); }
+#[implement(IMFMediaEngineNotify)]
+struct Aviso(isize, u32);
+impl IMFMediaEngineNotify_Impl for Aviso_Impl {
+    fn EventNotify(&self, e: u32, _: usize, _: u32) -> Result<()> {
+        // llega desde otro hilo: solo se deja anotado
+        unsafe { let _ = PostMessageW(Some(HWND(self.0 as *mut _)), WM_EVENTO, WPARAM(e as usize), LPARAM(self.1 as isize)); }
+        Ok(())
     }
 }
-type Fabrica = unsafe extern "system" fn(PCWSTR, BOOL, MFP_CREATION_OPTIONS, *mut core::ffi::c_void, HWND, *mut *mut core::ffi::c_void) -> HRESULT;
+type Partir = unsafe extern "system" fn(u32, u32) -> HRESULT;
+type Atributos = unsafe extern "system" fn(*mut Option<IMFAttributes>, u32) -> HRESULT;
+type Gestor = unsafe extern "system" fn(*mut u32, *mut Option<IMFDXGIDeviceManager>) -> HRESULT;
 /// Se busca al usarla: las ediciones «N» de Windows no la traen y el programa debe abrir igual.
-fn fabrica() -> Option<Fabrica> {
+fn plataforma() -> Option<(Atributos, Gestor)> {
+    static P: std::sync::OnceLock<Option<(Atributos, Gestor)>> = std::sync::OnceLock::new();
+    *P.get_or_init(|| unsafe {
+        let l = LoadLibraryExW(w!("mfplat.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok()?;
+        let partir = std::mem::transmute::<_, Partir>(GetProcAddress(l, s!("MFStartup"))?);
+        let atributos = std::mem::transmute::<_, Atributos>(GetProcAddress(l, s!("MFCreateAttributes"))?);
+        let gestor = std::mem::transmute::<_, Gestor>(GetProcAddress(l, s!("MFCreateDXGIDeviceManager"))?);
+        partir(MF_VERSION, 0).ok().ok()?;
+        Some((atributos, gestor))
+    })
+}
+/// La tarjeta gráfica para decodificar y dibujar. Sin ella el video igual funciona, a cargo del procesador.
+unsafe fn tarjeta(gestor: Gestor) -> Option<IMFDXGIDeviceManager> {
+    let mut d = None;
+    D3D11CreateDevice(None, D3D_DRIVER_TYPE_HARDWARE, HMODULE::default(), D3D11_CREATE_DEVICE_VIDEO_SUPPORT | D3D11_CREATE_DEVICE_BGRA_SUPPORT, None, D3D11_SDK_VERSION, Some(&mut d), None, None).ok()?;
+    let d = d?;
+    // la usan a la vez los hilos de Media Foundation
+    let _ = d.cast::<ID3D11Multithread>().ok()?.SetMultithreadProtected(true);
+    let (mut n, mut g) = (0, None);
+    gestor(&mut n, &mut g).ok().ok()?;
+    let g = g?;
+    g.ResetDevice(&d, n).ok()?;
+    Some(g)
+}
+unsafe fn motor(h: HWND, cuadro: Option<HWND>, turno: u32, suave: bool) -> Option<IMFMediaEngine> {
+    let (atributos, gestor) = plataforma()?;
+    let mut a = None;
+    atributos(&mut a, 4).ok().ok()?;
+    let a = a?;
+    let cb: IMFMediaEngineNotify = Aviso(h.0 as isize, turno).into();
+    a.SetUnknown(&MF_MEDIA_ENGINE_CALLBACK, &cb).ok()?;
+    if let Some(q) = cuadro {
+        a.SetUINT64(&MF_MEDIA_ENGINE_PLAYBACK_HWND, q.0 as usize as u64).ok()?;
+        if !suave { if let Some(g) = tarjeta(gestor) { a.SetUnknown(&MF_MEDIA_ENGINE_DXGI_MANAGER, &g).ok()?; } }
+    }
+    let f: IMFMediaEngineClassFactory = CoCreateInstance(&CLSID_MFMediaEngineClassFactory, None, CLSCTX_INPROC_SERVER).ok()?;
+    f.CreateInstance(if cuadro.is_some() { 0 } else { MF_MEDIA_ENGINE_AUDIOONLY.0 as u32 }, &a).ok()
+}
+/// Ajusta la imagen a su ventana.
+fn encuadrar(c: &Rep) {
+    let (p, q) = { let e = c.borrow(); (e.pl.clone(), e.cuadro) };
+    let (Some(p), Some(q)) = (p, q) else { return };
     unsafe {
-        let l = LoadLibraryExW(w!("mfplay.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok()?;
-        GetProcAddress(l, s!("MFPCreateMediaPlayer")).map(|f| std::mem::transmute::<_, Fabrica>(f))
+        let mut a = RECT::default();
+        let _ = GetClientRect(q, &mut a);
+        if let Ok(p) = p.cast::<IMFMediaEngineEx>() { let _ = p.UpdateVideoStream(None, Some(&a), Some(&MFARGB { rgbAlpha: 255, ..Default::default() })); }
     }
 }
 
@@ -68,6 +122,7 @@ pub fn crear(padre: HWND, lista: bool) -> Option<HWND> {
     unsafe {
         clase(w!("LonghornCine"), Some(wp));
         clase(w!("LonghornPantalla"), Some(wp_pantalla));
+        clase(w!("LonghornCuadro"), Some(wp_cuadro));
         clase(w!("LonghornControles"), Some(wp_barra));
         let hija = WS_CHILD | WS_CLIPSIBLINGS | WS_CLIPCHILDREN;
         let h = CreateWindowExW(Default::default(), w!("LonghornCine"), None, hija, 0, 0, 10, 10, Some(padre), None, None, None).ok()?;
@@ -76,7 +131,7 @@ pub fn crear(padre: HWND, lista: bool) -> Option<HWND> {
         let _ = SetWindowPos(barra, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         let vol = leer("volumen.txt").and_then(|v| v.trim().parse().ok()).unwrap_or(0.8f32).clamp(0.0, 1.0);
         CS.with(|c| c.borrow_mut().push(Rc::new(RefCell::new(C {
-            h, pant, barra, padre, s: escala(), pl: None, ruta: PathBuf::new(), est: Est::Abriendo, video: false, dur: 0.0, pos: 0.0, anda: false, fin: false, vol, mudo: false, vel: 1.0,
+            h, pant, barra, padre, s: escala(), pl: None, cuadro: None, turno: 0, suave: false, retomar: 0.0, ruta: PathBuf::new(), est: Est::Abriendo, video: false, dur: 0.0, pos: 0.0, anda: false, fin: false, vol, mudo: false, vel: 1.0,
             ciclo: false, lista, completa: false, raton: tick(), vista: true, zonas: vec![], sobre: None, arr: None,
         }))));
         SetTimer(Some(h), 1, 66, None);
@@ -87,32 +142,44 @@ pub fn cerrar(h: HWND) { unsafe { let _ = DestroyWindow(h); } }
 /// Suelta el archivo, para poder borrarlo o renombrarlo.
 pub fn soltar(h: HWND) {
     let Some(c) = de(h) else { return };
-    let p = c.borrow_mut().pl.take();
-    if let Some(p) = p { unsafe { let _ = p.Shutdown(); } }
-    c.borrow_mut().ruta = PathBuf::new();
+    let (p, q) = { let mut e = c.borrow_mut(); e.turno = e.turno.wrapping_add(1); e.ruta = PathBuf::new(); (e.pl.take(), e.cuadro.take()) };
+    unsafe {
+        if let Some(p) = p { let _ = p.Shutdown(); }
+        if let Some(q) = q { let _ = DestroyWindow(q); }
+    }
 }
-pub fn abrir(h: HWND, ruta: &Path) {
+pub fn abrir(h: HWND, ruta: &Path) { empezar(h, ruta, false, 0.0) }
+/// `suave` es sin tarjeta gráfica; `retomar`, el segundo desde donde seguir.
+fn empezar(h: HWND, ruta: &Path, suave: bool, retomar: f64) {
     let Some(c) = de(h) else { return };
     soltar(h);
-    let pant = {
+    let (pant, turno) = {
         let mut e = c.borrow_mut();
         (e.ruta, e.est, e.video, e.dur, e.pos, e.anda, e.fin, e.arr) = (ruta.into(), Est::Abriendo, false, 0.0, 0.0, false, false, None);
-        (e.raton, e.vista) = (tick(), true);
-        e.pant
+        (e.raton, e.vista, e.suave, e.retomar) = (tick(), true, suave, retomar);
+        (e.pant, e.turno)
     };
     unsafe {
         let _ = ShowWindow(h, SW_SHOWNA);
-        let u = ws(&ruta.to_string_lossy());
-        let cb: IMFPMediaPlayerCallback = Aviso(h.0 as isize).into();
-        let mut p = std::ptr::null_mut();
-        let r = match fabrica() { Some(f) => f(PCWSTR(u.as_ptr()), true.into(), MFP_OPTION_NONE, cb.as_raw(), pant, &mut p), None => E_NOTIMPL };
-        if r.is_ok() && !p.is_null() {
-            let p = IMFPMediaPlayer::from_raw(p);
-            let (v, m) = { let e = c.borrow(); (e.vol, e.mudo) };
-            let _ = p.SetVolume(v);
-            let _ = p.SetMute(m);
-            c.borrow_mut().pl = Some(p);
-        } else { c.borrow_mut().est = Est::Error; }
+        let q = if es_video(ruta) {
+            let mut a = RECT::default();
+            let _ = GetClientRect(pant, &mut a);
+            CreateWindowExW(Default::default(), w!("LonghornCuadro"), None, WS_CHILD | WS_CLIPSIBLINGS, 0, 0, a.right.max(1), a.bottom.max(1), Some(pant), None, None, None).ok()
+        } else { None };
+        c.borrow_mut().cuadro = q;
+        let p = motor(h, q, turno, suave);
+        let bien = p.as_ref().is_some_and(|p| {
+            let (v, m, vel) = { let e = c.borrow(); (e.vol, e.mudo, e.vel) };
+            let _ = p.SetVolume(v as f64);
+            let _ = p.SetMuted(m);
+            let _ = p.SetDefaultPlaybackRate(vel as f64);
+            let _ = p.SetAutoPlay(true);
+            p.SetSource(&BSTR::from(ruta.as_os_str().to_string_lossy().as_ref())).is_ok()
+        });
+        let mut e = c.borrow_mut();
+        e.pl = p;
+        if !bien { e.est = Est::Error; }
+        drop(e);
         repintar(&c);
     }
 }
@@ -133,19 +200,19 @@ pub fn orden(h: HWND, o: Orden) {
             Orden::Pausa => { let _ = p.Pause(); c.borrow_mut().anda = false; }
             Orden::Saltar(d) => ir(&c, (pos + d).clamp(0.0, (dur - 0.2).max(0.0))),
             Orden::Volumen(d) => volumen(&c, v + d),
-            Orden::Mudo => { let _ = p.SetMute(!m); c.borrow_mut().mudo = !m; }
+            Orden::Mudo => { let _ = p.SetMuted(!m); c.borrow_mut().mudo = !m; }
         }
     }
     repintar(&c);
 }
 fn ir(c: &Rep, t: f64) {
     let p = { let mut e = c.borrow_mut(); e.pos = t; e.fin = false; e.pl.clone() };
-    if let Some(p) = p { unsafe { let _ = p.SetPosition(&GUID::zeroed(), &PROPVARIANT::from((t * 1e7) as i64)); } }
+    if let Some(p) = p { unsafe { let _ = p.SetCurrentTime(t); } }
 }
 fn volumen(c: &Rep, v: f32) {
     let v = v.clamp(0.0, 1.0);
     let p = { let mut e = c.borrow_mut(); (e.vol, e.mudo) = (v, false); e.pl.clone() };
-    if let Some(p) = p { unsafe { let _ = p.SetMute(false); let _ = p.SetVolume(v); } }
+    if let Some(p) = p { unsafe { let _ = p.SetMuted(false); let _ = p.SetVolume(v as f64); } }
     guardar("volumen.txt", &format!("{v:.2}"));
 }
 fn repintar(c: &Rep) {
@@ -162,7 +229,14 @@ fn ordenar(c: &Rep) {
         let _ = SetWindowPos(b, Some(HWND_TOP), 0, q.bottom - a, q.right, a, SWP_NOACTIVATE | if com && !vista { SWP_HIDEWINDOW } else { SWP_SHOWWINDOW });
         let _ = InvalidateRect(Some(b), None, false);
         let _ = InvalidateRect(Some(p), None, false);
+        let q = c.borrow().cuadro;
+        if let Some(q) = q {
+            let mut a = RECT::default();
+            let _ = GetClientRect(p, &mut a);
+            let _ = SetWindowPos(q, None, 0, 0, a.right.max(1), a.bottom.max(1), SWP_NOACTIVATE | SWP_NOZORDER);
+        }
     }
+    encuadrar(c);
 }
 
 unsafe extern "system" fn wp(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -178,37 +252,46 @@ unsafe extern "system" fn wp(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     let Some(c) = de(h) else { return DefWindowProcW(h, m, w, l) };
     match m {
         WM_EVENTO => {
-            let (t, hr) = (MFP_EVENT_TYPE(w.0 as i32), HRESULT(l.0 as i32));
-            let Some(p) = c.borrow().pl.clone() else { return LRESULT(0) };
-            if hr.is_err() || t == MFP_EVENT_TYPE_ERROR {
-                let mut e = c.borrow_mut();
-                if e.est == Est::Abriendo || t == MFP_EVENT_TYPE_ERROR { e.est = Est::Error; e.anda = false; }
-            } else if t == MFP_EVENT_TYPE_MEDIAITEM_SET || t == MFP_EVENT_TYPE_PLAY {
-                let d = p.GetDuration(&GUID::zeroed()).ok().and_then(|v| i64::try_from(&v).ok().or_else(|| u64::try_from(&v).ok().map(|v| v as i64))).unwrap_or(0);
-                let (mut hay, mut puesto) = (BOOL(0), BOOL(0));
-                // el tamaño del video puede no estar listo aún: se le pregunta al archivo si trae imagen
-                let hay = match p.GetMediaItem().and_then(|i| i.HasVideo(Some(&mut hay), Some(&mut puesto))) { Ok(_) => hay.as_bool(), Err(_) => es_video(&c.borrow().ruta) };
-                let v = { let mut e = c.borrow_mut(); (e.dur, e.video, e.est) = (d as f64 / 1e7, hay, Est::Listo); if t == MFP_EVENT_TYPE_PLAY { e.anda = true; e.fin = false; } e.vel };
-                if t == MFP_EVENT_TYPE_MEDIAITEM_SET && v != 1.0 { let _ = p.SetRate(v); }
-            } else if t == MFP_EVENT_TYPE_PAUSE || t == MFP_EVENT_TYPE_STOP { c.borrow_mut().anda = false; }
-            else if t == MFP_EVENT_TYPE_PLAYBACK_ENDED {
-                if c.borrow().fin { return LRESULT(0); }
-                let (ciclo, padre) = { let mut e = c.borrow_mut(); (e.anda, e.fin, e.pos) = (false, true, e.dur); (e.ciclo, e.padre) };
-                if ciclo { ir(&c, 0.0); let _ = p.Play(); } else { let _ = PostMessageW(Some(padre), WM_PIDE, WPARAM(PIDE_FIN), LPARAM(0)); }
+            let t = MF_MEDIA_ENGINE_EVENT(w.0 as i32);
+            let (p, turno) = { let e = c.borrow(); (e.pl.clone(), e.turno) };
+            let Some(p) = p else { return LRESULT(0) };
+            if l.0 as u32 != turno { return LRESULT(0); }
+            match t {
+                MF_MEDIA_ENGINE_EVENT_ERROR | MF_MEDIA_ENGINE_EVENT_STREAMRENDERINGERROR | MF_MEDIA_ENGINE_EVENT_RESOURCELOST => {
+                    let (video, suave, ruta, pos) = { let e = c.borrow(); (e.cuadro.is_some(), e.suave, e.ruta.clone(), e.pos.max(e.retomar)) };
+                    // si falló la tarjeta gráfica (o se desconectó), sigue sin ella
+                    if video && !suave { empezar(h, &ruta, true, pos); return LRESULT(0); }
+                    if t == MF_MEDIA_ENGINE_EVENT_ERROR || t == MF_MEDIA_ENGINE_EVENT_RESOURCELOST {
+                        let q = { let mut e = c.borrow_mut(); (e.est, e.anda) = (Est::Error, false); e.cuadro };
+                        if let Some(q) = q { let _ = ShowWindow(q, SW_HIDE); }
+                    }
+                }
+                MF_MEDIA_ENGINE_EVENT_LOADEDMETADATA | MF_MEDIA_ENGINE_EVENT_DURATIONCHANGE | MF_MEDIA_ENGINE_EVENT_FORMATCHANGE | MF_MEDIA_ENGINE_EVENT_PLAYING => {
+                    let (d, hay) = (p.GetDuration(), p.HasVideo().as_bool());
+                    let (q, seguir) = {
+                        let mut e = c.borrow_mut();
+                        let hay = hay && e.cuadro.is_some();
+                        (e.dur, e.video, e.est) = (if d.is_finite() { d } else { 0.0 }, hay, Est::Listo);
+                        if t == MF_MEDIA_ENGINE_EVENT_PLAYING { e.anda = !p.IsPaused().as_bool(); e.fin = false; }
+                        (e.cuadro.filter(|_| hay), if t == MF_MEDIA_ENGINE_EVENT_LOADEDMETADATA { std::mem::take(&mut e.retomar) } else { 0.0 })
+                    };
+                    if let Some(q) = q { let _ = ShowWindow(q, SW_SHOWNA); encuadrar(&c); }
+                    if seguir > 0.0 { ir(&c, seguir); }
+                }
+                MF_MEDIA_ENGINE_EVENT_PAUSE => c.borrow_mut().anda = false,
+                MF_MEDIA_ENGINE_EVENT_ENDED => {
+                    if c.borrow().fin { return LRESULT(0); }
+                    let (ciclo, padre) = { let mut e = c.borrow_mut(); (e.anda, e.fin, e.pos) = (false, true, e.dur); (e.ciclo, e.padre) };
+                    if ciclo { ir(&c, 0.0); let _ = p.Play(); } else { let _ = PostMessageW(Some(padre), WM_PIDE, WPARAM(PIDE_FIN), LPARAM(0)); }
+                }
+                _ => return LRESULT(0),
             }
             repintar(&c);
-            if t == MFP_EVENT_TYPE_MEDIAITEM_SET || t == MFP_EVENT_TYPE_PLAY { let q = c.borrow().pant; let _ = InvalidateRect(Some(q), None, false); }
         }
         WM_TIMER => {
             let (p, anda, arr, video, com, vista, raton, pant) = { let e = c.borrow(); (e.pl.clone(), e.anda, e.arr, e.video, e.completa, e.vista, e.raton, e.pant) };
-            // si terminó sin avisar
-            if anda && p.as_ref().is_some_and(|p| p.GetState().is_ok_and(|s| s == MFP_MEDIAPLAYER_STATE_STOPPED) || { let e = c.borrow(); e.dur > 0.0 && e.pos > e.dur + 0.4 }) && c.borrow().pos > 0.5 {
-                let _ = PostMessageW(Some(h), WM_EVENTO, WPARAM(MFP_EVENT_TYPE_PLAYBACK_ENDED.0 as usize), LPARAM(0));
-                c.borrow_mut().anda = false;
-                return LRESULT(0);
-            }
             if anda && arr != Some(Z::Pista) {
-                if let Some(t) = p.and_then(|p| p.GetPosition(&GUID::zeroed()).ok()).and_then(|v| i64::try_from(&v).ok().or_else(|| u64::try_from(&v).ok().map(|v| v as i64))) { c.borrow_mut().pos = t as f64 / 1e7; }
+                if let Some(p) = p { if !p.IsSeeking().as_bool() { c.borrow_mut().pos = p.GetCurrentTime(); } }
                 // la pantalla no se apaga mientras se mira un video
                 SetThreadExecutionState(if video { ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED } else { ES_SYSTEM_REQUIRED });
                 repintar(&c);
@@ -222,16 +305,25 @@ unsafe extern "system" fn wp(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     LRESULT(0)
 }
 
+/// Solo recibe la imagen; el mouse pasa de largo a la ventana de abajo.
+unsafe extern "system" fn wp_cuadro(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    match m {
+        WM_ERASEBKGND => LRESULT(1),
+        WM_NCHITTEST => LRESULT(HTTRANSPARENT as isize),
+        WM_PAINT => { let _ = ValidateRect(Some(h), None); LRESULT(0) }
+        _ => DefWindowProcW(h, m, w, l),
+    }
+}
 unsafe extern "system" fn wp_pantalla(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     if m == WM_ERASEBKGND { return LRESULT(1); }
     let Some(c) = de(h) else { return DefWindowProcW(h, m, w, l) };
     match m {
         WM_PAINT => {
-            let (v, p) = { let e = c.borrow(); (e.video && e.est == Est::Listo, e.pl.clone()) };
-            if v { pintar(h, 1.0, |g, w, a| g.rect(r(0.0, 0.0, w, a), 0xFF000000)); if let Some(p) = p { let _ = p.UpdateVideo(); } }
+            let v = { let e = c.borrow(); e.video && e.est == Est::Listo };
+            if v { let _ = ValidateRect(Some(h), None); }
             else { let e = c.borrow(); pintar(h, e.s, |g, w, a| e.sin_video(g, w, a)); }
         }
-        WM_SIZE => { let p = c.borrow().pl.clone(); if let Some(p) = p { let _ = p.UpdateVideo(); } let _ = InvalidateRect(Some(h), None, false); }
+        WM_SIZE => { let _ = InvalidateRect(Some(h), None, false); }
         WM_MOUSEMOVE => c.borrow_mut().raton = tick(),
         WM_LBUTTONUP => { let (k, est) = { let e = c.borrow(); (e.h, e.est) }; if est == Est::Error { let p = c.borrow().padre; let _ = PostMessageW(Some(p), WM_PIDE, WPARAM(PIDE_OTRO), LPARAM(0)); } else { orden(k, Orden::Alternar) } }
         WM_LBUTTONDBLCLK => { let p = c.borrow().padre; let _ = PostMessageW(Some(p), WM_PIDE, WPARAM(PIDE_COMPLETA), LPARAM(0)); }
@@ -285,7 +377,8 @@ unsafe extern "system" fn wp_barra(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
                 Some(Z::Vel) => {
                     let (v, p) = { let mut e = c.borrow_mut(); const V: [f32; 5] = [1.0, 1.25, 1.5, 2.0, 0.5]; let i = V.iter().position(|v| *v == e.vel).unwrap_or(0); e.vel = V[(i + 1) % 5]; (e.vel, e.pl.clone()) };
                     // si el formato no admite esa velocidad, vuelve a la normal
-                    if let Some(p) = p { if p.SetRate(v).is_err() { let _ = p.SetRate(1.0); c.borrow_mut().vel = 1.0; } }
+                    if let Some(p) = p { let sirve = p.cast::<IMFMediaEngineEx>().is_ok_and(|p| p.IsPlaybackRateSupported(v as f64).as_bool()) && p.SetPlaybackRate(v as f64).is_ok();
+                        if !sirve { let _ = p.SetPlaybackRate(1.0); c.borrow_mut().vel = 1.0; } }
                 }
                 _ => {}
             }

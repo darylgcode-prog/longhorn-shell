@@ -199,7 +199,7 @@ Se abre con doble clic en una imagen del Explorer. Para usarlo desde Windows: cl
 
 ### Videos y música
 
-Se reproducen en el visor y también en la vista previa (Espacio), con los códecs de Windows.
+Se reproducen en el visor y también en la vista previa (Espacio), con los códecs de Windows. La imagen la dibuja la tarjeta gráfica con Direct3D 11; si falla, el video sigue sin ella.
 
 - Espacio pausa, ← → saltan 5 segundos, ↑ ↓ cambian el volumen, M silencia, F pantalla completa, Re Pág y Av Pág pasan de archivo.
 - Hay velocidad (0,5× a 2×) y repetición. Las canciones siguen solas con la siguiente.
