@@ -36,6 +36,7 @@ mod medios;
 mod mira;
 mod ops;
 mod panel;
+mod partes;
 mod paseo;
 mod portapapeles;
 mod red;
@@ -47,6 +48,7 @@ mod sonidos;
 mod tema;
 mod transicion;
 mod visor;
+mod windows11;
 
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering::Relaxed};
 use windows::core::*;
@@ -93,9 +95,9 @@ unsafe extern "system" fn teclado(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 let abajo = |m: VIRTUAL_KEY| GetAsyncKeyState(m.0 as i32) < 0;
                 let win = abajo(VK_LWIN) || abajo(VK_RWIN);
                 let manda = |m: u32, n: usize| { let _ = PostMessageW(Some(b), m, WPARAM(n), LPARAM(0)); };
-                if win && matches!(v.0, 0x31..=0x39 | 0x44 | 0x45) && ![VK_SHIFT, VK_CONTROL, VK_MENU].into_iter().any(abajo) && !sistema::frente_elevado() {
-                    // Win+E el explorador, Win+D el escritorio, Win+1 a 9 las ventanas de la barra
-                    let hecho = match v.0 { 0x45 => { manda(barra::WM_EXPLORADOR, 0); true } 0x44 => { manda(barra::WM_DESPEJAR, 0); true } n @ 0x31..=0x39 => { manda(barra::WM_NUMERO, n as usize - 0x31); true } _ => false };
+                if win && (matches!(v.0, 0x31..=0x39 | 0x44 | 0x45) || v.0 == 0x49 && windows11::win_i()) && ![VK_SHIFT, VK_CONTROL, VK_MENU].into_iter().any(abajo) && !sistema::frente_elevado() {
+                    // Win+I la configuración (si se eligió), Win+E el explorador, Win+D el escritorio, Win+1 a 9 las ventanas de la barra
+                    let hecho = match v.0 { 0x45 => { manda(barra::WM_EXPLORADOR, 0); true } 0x44 => { manda(barra::WM_DESPEJAR, 0); true } 0x49 => { manda(barra::WM_CONFIG, 0); true } n @ 0x31..=0x39 => { manda(barra::WM_NUMERO, n as usize - 0x31); true } _ => false };
                     if hecho { tapar(); return LRESULT(1); }
                 }
                 if win && v == VK_TAB && !abajo(VK_CONTROL) && !abajo(VK_MENU) && efectos::on(efectos::K::Cascada) && !sistema::frente_elevado() {
@@ -165,6 +167,12 @@ fn main() {
         SetErrorMode(1);
         tema::iniciar();
         if a.first().map(String::as_str) == Some("--desinstalar") { instalar::desinstalar(a.iter().any(|x| x == "--callado")); return; }
+        // solo para pruebas: la Configuración sola, sin barra ni nada más
+        #[cfg(feature = "volcar")]
+        if a.first().map(String::as_str) == Some("--config") { config::abrir_config(a.get(1).and_then(|n| n.parse().ok()).unwrap_or(0)); return bucle(); }
+        // solo para pruebas: viste la Configuración de Windows como lo hace la barra, unos segundos
+        #[cfg(feature = "volcar")]
+        if a.first().map(String::as_str) == Some("--repasar") { for _ in 0..40 { windows11::repasar(&sistema::ventanas()); std::thread::sleep(std::time::Duration::from_millis(400)); } return; }
         if a.first().map(String::as_str) == Some("--explorador") {
             explorador::modo_solo();
             explorador::abrir_ventana(a.get(1).map(String::as_str));

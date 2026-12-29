@@ -6,7 +6,9 @@ use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 pub const NOMBRES: [&str; 2] = ["Longhorn", "Colina (XP moderno)"];
 static CUAL: AtomicU8 = AtomicU8::new(9);
 pub const FONDO: &[u8] = include_bytes!("../arte/fondo_xp.jpg");
-pub fn cual() -> usize {
+/// Diseño de lo que se está dibujando; fuera de un dibujo, el general.
+pub fn cual() -> usize { crate::partes::dibujando().map_or_else(general, |q| q.diseno as usize) }
+pub fn general() -> usize {
     let n = CUAL.load(Relaxed);
     if n < 2 { return n as usize; }
     let n = if leer("diseno.txt").as_deref() == Some("1") { 1 } else { 0 };
@@ -16,7 +18,7 @@ pub fn cual() -> usize {
 pub fn colina() -> bool { cual() == 1 }
 /// Cambia el diseño. El color y el fondo se guardan para devolverlos al volver a Longhorn.
 pub fn elegir(n: usize) {
-    if n == cual() { return; }
+    if n == general() { return; }
     CUAL.store(n as u8, Relaxed);
     guardar("diseno.txt", &n.to_string());
     if n == 1 {
@@ -36,7 +38,7 @@ pub fn elegir(n: usize) {
     crate::paseo::olvidar_imagenes();
     tema::releer();
     tema::renovar();
-    crate::explorador::revestir();
+    crate::partes::revestir();
     crate::paseo::gesto(crate::alma::Gesto::Feliz, 3500);
     anime::decir(if n == 1 { "¿Te gusta mi uniforme nuevo?" } else { "¡De vuelta a mis colores!" });
 }
@@ -55,7 +57,7 @@ pub fn piel_de(h: HWND) -> tema::Piel {
 
 // ---------- piezas propias del diseño Colina ----------
 pub fn barra(g: &G, w: f32, h: f32) {
-    g.grad(r(0.0, 0.0, w, h), 0xFF3F8DF2, 0xFF1C4FC0);
+    g.grad(r(0.0, 0.0, w, h), cuerpo(0xFF3F8DF2), cuerpo(0xFF1C4FC0));
     g.grad(r(0.0, 0.0, w, h * 0.5), 0x60FFFFFF, 0x06FFFFFF);
     g.grad(r(0.0, h - 10.0, w, 10.0), 0x000A2A80, 0x500A2A80);
     g.rect(r(0.0, 0.0, w, 1.0), 0xC0BBDCFF);

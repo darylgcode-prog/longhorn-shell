@@ -127,7 +127,7 @@ pub fn restaurar() {
             estado_barra(Some(e));
             borrar("barra.txt");
         }
-        for v in ventanas() { tema_ventana(v, false); }
+        for v in ventanas() { tema_ventana(v, false); crate::windows11::desvestir(v); }
     }
 }
 
@@ -193,24 +193,26 @@ pub fn icono_ventana(h: HWND) -> Option<HICON> {
     }
 }
 
-/// Transparencia de las superficies: 0 baja, 1 media, 2 alta.
-static NIVEL: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(9);
-pub fn nivel() -> u8 {
-    use std::sync::atomic::Ordering::Relaxed;
-    let n = NIVEL.load(Relaxed);
-    if n < 3 { return n; }
-    let n = leer("vidrio.txt").and_then(|t| t.trim().parse().ok()).filter(|n| *n < 3).unwrap_or(1);
-    NIVEL.store(n, Relaxed);
-    n
+/// Transparencia de las superficies en tres pasos: 0 baja, 1 media, 2 alta.
+pub fn nivel() -> u8 { (crate::partes::rige().vidrio * 100.0 / 34.0).min(2.0) as u8 }
+/// El botón «Vidrio» del Explorador: si esa parte tiene transparencia propia, cambia solo esa.
+pub fn girar_vidrio() {
+    use crate::partes;
+    let i = if partes::ver(3).vidrio.is_some() { 3 } else { partes::TODO };
+    let n = partes::con_parte(3, nivel);
+    partes::poner(i, partes::Parte { vidrio: Some((n + 1) % 3 * 50), ..partes::ver(i) });
 }
-pub fn poner_nivel(n: u8) { NIVEL.store(n, std::sync::atomic::Ordering::Relaxed); guardar("vidrio.txt", &n.to_string()); }
+/// Valor entre tres puntos: nada, medio y mucho vidrio.
+fn entre(v: f32, p: [f32; 3]) -> f32 { if v < 0.5 { p[0] + (p[1] - p[0]) * v * 2.0 } else { p[1] + (p[2] - p[1]) * (v - 0.5) * 2.0 } }
 /// Color de una superficie de vidrio según la transparencia elegida.
 pub fn vid(c: u32) -> u32 {
+    let v = crate::partes::rige().vidrio;
     // las superficies claras necesitan más cuerpo para que el texto oscuro se lea
-    if crate::tema::piel() == crate::tema::Piel::Clara { return [0xFC, 0xF0, 0xD8][nivel() as usize] << 24 | (c & 0x00FF_FFFF); }
-    let k = [1.35, 1.0, 0.62][nivel() as usize];
-    (((c >> 24) as f32 * k).min(250.0) as u32) << 24 | (c & 0x00FF_FFFF)
+    if crate::tema::piel() == crate::tema::Piel::Clara { return (entre(v, [252.0, 240.0, 216.0]) as u32) << 24 | (c & 0x00FF_FFFF); }
+    (((c >> 24) as f32 * entre(v, [1.35, 1.0, 0.62])).min(250.0) as u32) << 24 | (c & 0x00FF_FFFF)
 }
+/// Superficie que de fábrica es opaca: solo deja ver detrás pasada la mitad.
+pub fn cuerpo(c: u32) -> u32 { (entre(crate::partes::rige().vidrio, [255.0, 255.0, 150.0]) as u32) << 24 | (c & 0x00FF_FFFF) }
 
 #[repr(C)]
 struct Acento { estado: u32, banderas: u32, color: u32, anim: u32 }
@@ -219,28 +221,39 @@ struct DatosAtributo { atributo: u32, datos: *mut core::ffi::c_void, tam: usize 
 
 /// Desenfoque acrílico para las barras y el menú, que nunca se consideran «activos».
 pub fn acrilico(h: HWND) {
-    unsafe {
+    use crate::partes;
+    partes::anotar_marco(h, partes::Marco::Acrilico);
+    partes::con_parte(partes::parte_de(h), || unsafe {
         use windows::Win32::System::LibraryLoader::*;
         let Some(f) = GetModuleHandleW(w!("user32.dll")).ok().and_then(|m| GetProcAddress(m, s!("SetWindowCompositionAttribute"))) else { return };
         let f: unsafe extern "system" fn(HWND, *mut DatosAtributo) -> i32 = std::mem::transmute(f);
         let mut a = Acento { estado: 4, banderas: 2, color: 0x3000_0000 | if crate::diseno::colina() { 0x00FFF4EA } else { crate::tema::bgr(0xFF0C2038) }, anim: 0 };
         let mut d = DatosAtributo { atributo: 19, datos: &mut a as *mut _ as *mut _, tam: size_of::<Acento>() };
         f(h, &mut d);
-    }
+    })
 }
 /// Vidrio para una ventana completa: usa el acrílico de Windows 11 22H2 o, si no existe, el anterior.
 pub fn vidrio_ventana(h: HWND) {
-    unsafe {
+    use crate::partes;
+    partes::anotar_marco(h, partes::Marco::Vidrio);
+    partes::con_parte(partes::parte_de(h), || unsafe {
         let m = windows::Win32::UI::Controls::MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 };
         let _ = DwmExtendFrameIntoClientArea(h, &m);
         let pon = |a: DWMWINDOWATTRIBUTE, v: u32| DwmSetWindowAttribute(h, a, &v as *const _ as *const _, 4);
         let _ = pon(DWMWA_USE_IMMERSIVE_DARK_MODE, !crate::diseno::colina() as u32);
-        let _ = pon(DWMWA_WINDOW_CORNER_PREFERENCE, 2);
+        let _ = pon(DWMWA_WINDOW_CORNER_PREFERENCE, esquina());
         let _ = pon(DWMWA_BORDER_COLOR, crate::tema::bgr(0xFF6A9AC8));
         if pon(DWMWA_SYSTEMBACKDROP_TYPE, 3).is_err() { acrilico(h); }
-    }
+    })
 }
-pub fn redondear(h: HWND) { unsafe { let v = 2u32; let _ = DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, &v as *const _ as *const _, 4); } }
+/// Windows solo ofrece rectas, poco redondas y redondas.
+fn esquina() -> u32 { let e = crate::partes::rige().esquinas; if e < 0.2 { 1 } else if e < 0.65 { 3 } else { 2 } }
+pub fn redondear(h: HWND) {
+    use crate::partes;
+    partes::anotar_marco(h, partes::Marco::Redondo);
+    let v = partes::con_parte(partes::parte_de(h), esquina);
+    unsafe { let _ = DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, &v as *const _ as *const _, 4); }
+}
 
 pub fn quiere_titulos() -> bool { leer("titulos.txt").as_deref() != Some("0") }
 pub fn poner_titulos(si: bool) { guardar("titulos.txt", if si { "1" } else { "0" }); for v in ventanas() { if !si || con_titulo(v) { tema_ventana(v, si); } } crate::tema::renovar(); }

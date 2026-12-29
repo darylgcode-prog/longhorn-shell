@@ -230,8 +230,8 @@ fn vacia(g: &G, w: f32, h: f32) {
         use crate::tema::{con_piel, Piel};
         let x = LISTA.x + LISTA.w + 5.0;
         con_piel(Piel::Vidrio, || {
-            g.rect(r(0.0, 0.0, x, h), 0xFFFFFFFF);
-            g.grad(r(x, 0.0, w - x, h), 0xFFDCEBFF, 0xFFC2D9FA);
+            g.rect(r(0.0, 0.0, x, h), cuerpo(0xFFFFFFFF));
+            g.grad(r(x, 0.0, w - x, h), cuerpo(0xFFDCEBFF), cuerpo(0xFFC2D9FA));
             g.rect(r(x, 50.0, 1.0, h), 0xFF9DC0F0);
             crate::diseno::titulo(g, r(0.0, 0.0, w, 50.0));
             crate::diseno::titulo(g, r(0.0, h - 46.0, w, 46.0));

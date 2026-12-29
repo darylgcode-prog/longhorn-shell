@@ -70,7 +70,7 @@ impl E {
                         l.sello = sello;
                         self.aparte = true;
                         let g = G::en_memoria(l.bits, w, a, s);
-                        con_piel(crate::diseno::piel_de(h), || self.dibujar(&g, w as f32 / s, a as f32 / s));
+                        crate::partes::vestir(h, || self.dibujar(&g, w as f32 / s, a as f32 / s));
                         g.lienzo();
                         l.detras = self.paredes.iter().map(|k| {
                             let q = self.t().p[*k].area;
@@ -81,7 +81,7 @@ impl E {
                     } else {
                         for (q, d) in &l.detras { let n = (q[2] - q[0]) as usize; for (i, y) in (q[1]..q[3]).enumerate() { let o = (y * w + q[0]) as usize; px[o..o + n].copy_from_slice(&d[i * n..(i + 1) * n]); } }
                     }
-                    { let g = G::en_memoria(l.bits, w, a, s); for k in self.paredes.clone() { self.pared(&g, k); } }
+                    { let g = G::en_memoria(l.bits, w, a, s); crate::partes::con_parte(crate::partes::parte_de(h), || for k in self.paredes.clone() { self.pared(&g, k); }); }
                     // si el repintado lo pidió Windows y no nosotros, se entrega la ventana completa
                     if !self.mio.replace(false) || entero || l.detras.is_empty() { let _ = BitBlt(hdc, 0, 0, w, a, Some(l.dc), 0, 0, SRCCOPY); }
                     else { for (q, _) in &l.detras { let _ = BitBlt(hdc, q[0], q[1], q[2] - q[0], q[3] - q[1], Some(l.dc), q[0], q[1], SRCCOPY); } }
@@ -134,9 +134,9 @@ impl E {
     fn fondo(&self, g: &G, w: f32, h: f32) {
         if clara() {
             con_piel(Piel::Vidrio, || {
-                g.grad(r(0.0, 0.0, w, h), 0xFFF1F6FE, 0xFFDCE8FA);
+                g.grad(r(0.0, 0.0, w, h), cuerpo(0xFFF1F6FE), cuerpo(0xFFDCE8FA));
                 crate::diseno::titulo(g, r(0.0, 0.0, w, TIT));
-                g.grad(r(0.0, TIT, w, NAV), 0xFFE3EEFD, 0xFFF1F6FE);
+                g.grad(r(0.0, TIT, w, NAV), cuerpo(0xFFE3EEFD), cuerpo(0xFFF1F6FE));
                 // panel de tareas celeste, con sus tarjetas
                 let y = TIT + NAV - 4.0;
                 let a = r(0.0, y, LAT - 8.0, (h - DET - y).max(0.0));

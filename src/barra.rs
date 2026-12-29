@@ -19,6 +19,7 @@ pub const WM_EXPLORADOR: u32 = WM_USER + 11;
 pub const WM_BANDEJA: u32 = WM_USER + 13;
 pub const WM_DESPEJAR: u32 = WM_USER + 14;
 pub const WM_NUMERO: u32 = WM_USER + 15;
+pub const WM_CONFIG: u32 = WM_USER + 18;
 const WM_MENU: u32 = WM_USER + 16;
 /// wparam: 0 avanza (lparam pasos), 1 elige, 2 cancela, 3 abre y se queda
 pub const WM_CASCADA: u32 = WM_USER + 17;
@@ -213,6 +214,7 @@ fn acomodar() { let s = ES.with(|e| e.s.get()); acoplar(hwnd(), ABE_BOTTOM, (ALT
 thread_local! { static FUERA: Cell<u32> = const { Cell::new(0) }; static SEGUIDAS: Cell<u32> = const { Cell::new(0) }; static LLENO: Cell<bool> = const { Cell::new(false) }; static ACOMODAR: Cell<bool> = const { Cell::new(false) }; }
 fn refrescar() {
     let hs = ventanas();
+    crate::windows11::repasar(&hs);
     let act = unsafe { GetForegroundWindow() };
     let mut nuevas = vec![];
     let cambio = ES.with(|e| {
@@ -431,6 +433,7 @@ fn menu_barra() {
         (11, "Modo juego", juego_a_mano()),
         (12, "Elegir fondo de pantalla…", false),
         (21, "Diseño: Longhorn o XP moderno…", false),
+        (23, "Editor de estilos…", false),
         (13, "Efecto al cambiar el fondo…", false),
         (16, "Movimiento y sonidos…", false),
         (14, "Escritorio Longhorn", crate::escritorio::activo()),
@@ -458,6 +461,7 @@ fn menu_barra() {
         16 => menu_movimiento(),
         22 => crate::config::abrir_config(0),
         21 => crate::diseno::abrir_selector(),
+        23 => crate::config::abrir_config(crate::config::ESTILOS),
         19 => crate::charla::abrir_charla(0),
         20 => crate::renueva::buscar_ahora(),
         17 => crate::escritorio::ocultar_iconos(!crate::escritorio::ocultos()),
@@ -610,6 +614,7 @@ unsafe extern "system" fn wp(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             _ => menu_barra(),
         },
         WM_INICIO => { inicio::alternar(); repintar(); }
+        WM_CONFIG => crate::config::abrir_config(0),
         WM_BANDEJA => { let v = bandeja::vistos(); ES.with(|e| e.bandeja.replace(v)); repintar(); }
         WM_DESPEJAR => despejar(),
         WM_MENU => match w.0 { 1 => menu_widgets(), 2 => menu_movimiento(), _ => menu_colores() },

@@ -417,7 +417,7 @@ unsafe extern "system" fn wp_bola(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
 fn sprite(p: P, izq: bool, px: i32) -> Option<Rc<Pix>> {
     I.with_borrow_mut(|m| {
         if let Some(i) = m.get(&(p, izq, px)) { return Some(i.clone()); }
-        let i = Pix::de_bytes(if crate::diseno::colina() { ARTE_XP } else { ARTE }[p as usize])?;
+        let i = Pix::de_bytes(if crate::diseno::general() == 1 { ARTE_XP } else { ARTE }[p as usize])?;
         let mut i = i.reducir(px, px * i.h / i.w);
         if izq { for f in i.d.chunks_mut(i.w as usize) { f.reverse(); } }
         let i = Rc::new(i);

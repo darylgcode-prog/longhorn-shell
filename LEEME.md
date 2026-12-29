@@ -36,6 +36,18 @@ Inicio > «Configuración», o clic derecho en la barra. Lo de Longhorn (diseño
 
 «Pintar los títulos de los programas» colorea la barra de título de los programas que usan la normal de Windows. Los que dibujan la suya, como los navegadores, no cambian.
 
+### Estilos
+
+Configuración > «Estilos», o clic derecho en la barra > «Editor de estilos…». Una maqueta del escritorio muestra el resultado al instante; se toca una parte para editarla: barra, Inicio, barra lateral, Explorador, Configuración, paneles, conversación, y fotos y videos.
+
+- Cada parte puede llevar su propio diseño (Longhorn o Colina), color, transparencia, esquinas y letra. Lo que no se cambia se hereda de «Todo».
+- «Estilos listos» pone uno hecho de una vez: Luna, Oliva y Plateado, los tres de XP, o el vidrio de Longhorn.
+- «Deshacer» (o Ctrl+Z) vuelve paso a paso, y «Restablecer» deja la parte como «Todo». Los estilos se guardan con nombre.
+
+### Aspecto de Windows
+
+La ventana de Configuración de Windows 11 es de Microsoft y no se puede rediseñar por dentro sin tocar archivos del sistema. Longhorn le cambia lo que acepta desde afuera: transparencia, color del borde y esquinas; al salir la deja como estaba. El modo claro u oscuro y el color de énfasis sí la tiñen por dentro, y valen para todo Windows: se conservan al salir y «Volver a los colores que tenía Windows» los devuelve. Win+I puede abrir la Configuración de Longhorn si lo activas en «Escritorio y barra».
+
 ## Buscador de Inicio
 
 Abre Inicio y escribe:

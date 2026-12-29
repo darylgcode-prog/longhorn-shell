@@ -30,7 +30,7 @@ static HILO: AtomicU32 = AtomicU32::new(0);
 
 thread_local! {
     static PIEL: Cell<Piel> = const { Cell::new(Piel::Vidrio) };
-    static CACHE: RefCell<(u32, Paleta, HashMap<(u32, bool), u32>)> = RefCell::new((u32::MAX, TEMAS[0].1, HashMap::new()));
+    static CACHE: RefCell<(u32, Paleta, HashMap<(u32, bool, u8), u32>)> = RefCell::new((u32::MAX, TEMAS[0].1, HashMap::new()));
     static CRUDO: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -112,9 +112,10 @@ pub fn color(c: u32) -> u32 {
         let mut k = k.borrow_mut();
         let v = version();
         if k.0 != v { *k = (v, *ACTUAL.lock().unwrap(), HashMap::new()); }
-        let p = k.1;
+        let q = crate::partes::dibujando();
+        let p = q.and_then(|q| q.color).unwrap_or(k.1);
         let clara = PIEL.get() == Piel::Clara;
-        *k.2.entry((c, clara)).or_insert_with(|| traducir(if clara { aclarar(c) } else { c }, p))
+        *k.2.entry((c, clara, q.map_or(crate::partes::TODO as u8, |q| q.parte))).or_insert_with(|| traducir(if clara { aclarar(c) } else { c }, p))
     })
 }
 /// El mismo color en el orden que usa Windows (0x00BBGGRR).
@@ -126,14 +127,23 @@ pub fn elegir(i: Option<usize>) {
     guardar("tema.txt", &i.map(|i| i.to_string()).unwrap_or("auto".into()));
     aplicar(i.map(|i| TEMAS[i].1).unwrap_or_else(|| ultima_auto().unwrap_or(TEMAS[0].1)));
 }
-/// Color propio, guardado como su tono y viveza.
+/// Color propio, guardado como su tono, viveza y segundo tono.
 fn propio() -> Option<Paleta> {
     let t = leer("tema.txt")?;
     let mut v = t.strip_prefix("propio ")?.split_whitespace().filter_map(|x| x.parse::<f32>().ok()).filter(|x| x.is_finite());
     let (h, s) = (v.next()?, v.next()?);
-    Some(p(h, h - 35.0, s))
+    Some(p(h, v.next().unwrap_or(h - 35.0), s))
 }
 pub fn elegir_propio(c: u32) { let (h, s, _) = a_hsl(c); guardar("tema.txt", &format!("propio {h} {}", s.clamp(0.1, 0.95))); releer(); }
+/// Desde los deslizadores: se ve al instante, sin el viaje de colores.
+pub fn poner_propia(q: Paleta) {
+    guardar("tema.txt", &format!("propio {} {} {}", q.h1, q.s, q.h2));
+    *META.lock().unwrap() = q;
+    PASO.fetch_add(1, Relaxed);
+    fijar(q);
+}
+/// Paleta que da un color suelto.
+pub fn paleta_de(c: u32) -> Paleta { let (h, s, _) = a_hsl(c); p(h, (h - 35.0).rem_euclid(360.0), s.clamp(0.0, 1.0)) }
 pub fn es_auto() -> bool { elegido().is_none() && propio().is_none() }
 pub fn es_propio() -> bool { propio().is_some() }
 fn fija() -> Option<Paleta> { elegido().map(|i| TEMAS[i].1).or_else(propio) }
@@ -231,6 +241,7 @@ pub fn iniciar() {
     std::thread::spawn(|| {
         let mut vista = String::new();
         loop {
+            crate::partes::revisar();
             match fija() {
                 Some(q) => { aplicar(q); vista.clear(); }
                 None => {

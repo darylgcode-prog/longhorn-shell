@@ -85,8 +85,6 @@ struct E {
     todo: Cell<bool>, mio: Cell<bool>, aparte: bool, paredes: Vec<usize>, lienzo: Option<vista::Lienzo>, latido: Option<Arc<Latido>>, reloj: std::time::Instant,
 }
 
-/// Al cambiar de diseño: vidrio, borde y tema de las ventanas abiertas.
-pub fn revestir() { let v: Vec<isize> = VS.with(|v| v.borrow().iter().map(|x| x.0).collect()); for h in v { vidrio_ventana(HWND(h as *mut _)); } }
 thread_local! {
     static VS: RefCell<Vec<(isize, std::rc::Rc<RefCell<E>>)>> = const { RefCell::new(vec![]) };
     static SOLO: Cell<bool> = const { Cell::new(false) };
@@ -651,7 +649,7 @@ impl E {
             Z::Dos => self.dos(),
             Z::Previa => self.ver_previa(true),
             Z::Terminal => { let d = self.p().lugar.dir().cloned().or_else(|| std::env::var_os("USERPROFILE").map(PathBuf::from)); if let Some(d) = d { self.ef.push(Ef::Terminal(d)); } }
-            Z::Vidrio => poner_nivel((nivel() + 1) % 3),
+            Z::Vidrio => girar_vidrio(),
             Z::Extraer => if let Lugar::Zip(z, _) = &self.p().lugar { let z = z.clone(); self.ef.push(Ef::Extraer(z)); },
             Z::Equipo => self.ir(Lugar::Equipo),
             Z::Papelera => self.ef.push(Ef::Papelera),

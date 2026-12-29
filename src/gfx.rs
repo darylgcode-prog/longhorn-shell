@@ -166,7 +166,7 @@ pub struct G { gp: *mut GpGraphics, bmp: *mut GpBitmap, pub s: f32, bits: *mut u
 
 thread_local! {
     // crear una fuente cuesta más que dibujar con ella
-    static FUENTES: std::cell::RefCell<std::collections::HashMap<(u32, bool), usize>> = Default::default();
+    static FUENTES: std::cell::RefCell<std::collections::HashMap<(u32, bool, u8), usize>> = Default::default();
 }
 
 impl G {
@@ -210,7 +210,7 @@ impl G {
         unsafe {
             let mut p = null_mut();
             GdipCreatePath(FillModeAlternate, &mut p);
-            let d = (rad * 2.0).min(a.w).min(a.h).max(0.1);
+            let d = (rad * 2.0 * crate::partes::rige().esquinas).min(a.w).min(a.h).max(0.1);
             GdipAddPathArc(p, a.x, a.y, d, d, 180.0, 90.0);
             GdipAddPathArc(p, a.x + a.w - d, a.y, d, d, 270.0, 90.0);
             GdipAddPathArc(p, a.x + a.w - d, a.y + a.h - d, d, d, 0.0, 90.0);
@@ -271,9 +271,12 @@ impl G {
         }
     }
     fn fuente(&self, tam: f32, negrita: bool, f: impl FnOnce(*mut GpFont)) {
-        let p = FUENTES.with(|m| *m.borrow_mut().entry((tam.to_bits(), negrita)).or_insert_with(|| unsafe {
+        let q = crate::partes::rige();
+        let tam = tam * q.tam;
+        let p = FUENTES.with(|m| *m.borrow_mut().entry((tam.to_bits(), negrita, q.letra)).or_insert_with(|| unsafe {
             let mut fam = null_mut();
-            if GdipCreateFontFamilyFromName(w!("Segoe UI"), null_mut(), &mut fam) != Status(0) { GdipGetGenericFontFamilySansSerif(&mut fam); }
+            let n = crate::sistema::ws(crate::partes::LETRAS[q.letra as usize % crate::partes::LETRAS.len()]);
+            if GdipCreateFontFamilyFromName(PCWSTR(n.as_ptr()), null_mut(), &mut fam) != Status(0) { GdipGetGenericFontFamilySansSerif(&mut fam); }
             let mut fu = null_mut();
             GdipCreateFont(fam, tam, if negrita { 1 } else { 0 }, UnitWorld, &mut fu);
             GdipDeleteFontFamily(fam);
@@ -458,7 +461,7 @@ pub fn pintar(hwnd: HWND, s: f32, f: impl FnOnce(&G, f32, f32)) {
         if w > 0 && h > 0 {
             if let Some((m, b, bits)) = dib(w, h) {
                 let v = SelectObject(m, b.into());
-                crate::tema::con_piel(crate::diseno::piel_de(hwnd), || { let g = G::en_memoria(bits, w, h, s); f(&g, w as f32 / s, h as f32 / s); });
+                crate::partes::vestir(hwnd, || { let g = G::en_memoria(bits, w, h, s); f(&g, w as f32 / s, h as f32 / s); });
                 #[cfg(feature = "volcar")]
                 {
                     let mut c = [0u16; 64];

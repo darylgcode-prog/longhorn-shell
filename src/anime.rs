@@ -59,7 +59,7 @@ pub fn de_colina() -> Option<Rc<Pix>> { AMBAS.with(|a| a[1].clone()) }
 pub fn olvidar_imagenes() { IMAGENES.with(|m| m.borrow_mut().clear()); }
 pub fn imagen(p: Pose, px: i32) -> Option<Rc<Pix>> {
     IMAGENES.with(|m| m.borrow_mut().entry((p as u8, px)).or_insert_with(|| {
-        let i = Pix::de_bytes(if crate::diseno::colina() { ARTE_XP } else { ARTE }[p as usize])?;
+        let i = Pix::de_bytes(if crate::diseno::general() == 1 { ARTE_XP } else { ARTE }[p as usize])?;
         Some(Rc::new(i.reducir(px, px * i.h / i.w)))
     }).clone())
 }
