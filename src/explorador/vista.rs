@@ -112,6 +112,8 @@ impl E {
         self.asomo.sobre(p.as_deref())
     }
     pub(super) fn dibujar_icono(&self, g: &G, e: &Entrada, a: R, mini: bool) {
+        // los sitios de la red llevan dibujo propio: para pintarlos no se le pregunta nada a la red
+        if e.red > 0 { sitio_red(g, e.red, a); return; }
         // las carpetas son nuestras: vidrio ámbar que se ve nítido a cualquier tamaño
         if e.dir { carpeta_viva(g, &e.ruta, a, self.h, if e.zip { 0.0 } else { self.asomo.valor(&e.ruta) }); return; }
         if imagenes::ext(Path::new(&e.nombre)) == "zip" { zip_vivo(g, Some(e.ruta.as_path()).filter(|_| !e.zip && !e.nube), a, self.h, self.asomo.valor(&e.ruta)); return; }
@@ -243,7 +245,7 @@ impl E {
         g.linea(b.x + 22.5, b.y + 19.0, b.x + 26.5, b.y + 23.0, CIAN, 2.2);
         z.push((b, Z::Buscar));
         let zip = matches!(p.lugar, Lugar::Zip(..));
-        let pista = if zip { "No disponible en comprimidos".into() } else { format!("Buscar en {}", p.lugar.nombre()) };
+        let pista = if zip { "No disponible en comprimidos".into() } else if matches!(p.lugar, Lugar::Red(_)) { "No disponible en la red".into() } else { format!("Buscar en {}", p.lugar.nombre()) };
         p.busq.dibujar(g, r(b.x + 34.0, b.y + 2.0, b.w - 62.0, b.h - 4.0), 13.0, self.foco == Foco::Buscar, &pista);
         if !p.busq.vacio() { let a = r(b.x + b.w - 28.0, b.y + 7.0, 20.0, 20.0); if self.sobre == Some(Z::BorrarBusq) { g.redondo(a, 10.0, 0x70FFFFFF, 0x40FFFFFF); } equis(g, a.x + 10.0, a.y + 10.0, 3.6, 0xFFFFFFFF, 1.4); z.push((a, Z::BorrarBusq)); }
     }
@@ -256,10 +258,11 @@ impl E {
         let dos = self.t().p.len() == 2;
         let mut v: Vec<(&str, Z, bool, bool)> = vec![];
         if p.grupo.is_some() { v.extend([("‹ Volver a las pilas", Z::PVolver, true, true), ("", Z::Tapa, false, false)]); }
-        if matches!(p.lugar, Lugar::Zip(..)) { v.push(("Extraer todo", Z::Extraer, true, false)); } else {
+        let en_red = matches!(p.lugar, Lugar::Red(_));
+        if matches!(p.lugar, Lugar::Zip(..)) { v.push(("Extraer todo", Z::Extraer, true, false)); } else if en_red { v.push(("Conectar unidad de red…", Z::UnidadRed, true, false)); } else {
             v.extend([("Nueva carpeta", Z::Nueva, dir && p.busq.vacio(), false), ("Renombrar", Z::Renombrar, n > 0, false), ("Eliminar", Z::Eliminar, n > 0, false)]);
         }
-        v.extend([("", Z::Tapa, false, false), ("Cuadrícula", Z::Cuad, true, self.cuad && !self.pano_en(p) && !self.pilas_en(p)), ("Detalles", Z::Lista, true, !self.cuad && !self.pano_en(p)), ("Pilas", Z::Pilas, p.lugar != Lugar::Equipo, self.pilas_en(p)), ("Panorama", Z::Pano, p.hay_pano(), self.pano_en(p)), ("", Z::Tapa, false, false), ("Dos paneles", Z::Dos, true, dos), ("Vista previa", Z::Previa, p.cur.is_some(), self.previa.is_some()), ("Terminal", Z::Terminal, true, false)]);
+        v.extend([("", Z::Tapa, false, false), ("Cuadrícula", Z::Cuad, true, self.cuad && !self.pano_en(p) && !self.pilas_en(p)), ("Detalles", Z::Lista, true, !self.cuad && !self.pano_en(p)), ("Pilas", Z::Pilas, p.lugar != Lugar::Equipo && !en_red, self.pilas_en(p)), ("Panorama", Z::Pano, p.hay_pano(), self.pano_en(p)), ("", Z::Tapa, false, false), ("Dos paneles", Z::Dos, true, dos), ("Vista previa", Z::Previa, p.cur.is_some(), self.previa.is_some()), ("Terminal", Z::Terminal, true, false)]);
         for (t, q, vivo, marcado) in v {
             if t.is_empty() { g.rect(r(x + 4.0, y + 8.0, 1.0, HER - 18.0), 0x50CBEBFF); x += 10.0; continue; }
             let a = r(x, y + 2.0, g.ancho(t, 12.5, false) + 18.0, HER - 8.0);
@@ -300,6 +303,8 @@ impl E {
             Some(a)
         };
         if let Some(a) = fila(Z::Equipo, "Este equipo", self.p().lugar == Lugar::Equipo, y, 29.0) { icono_lugar(g, &Lugar::Equipo, self.h, a.x + 11.0, a.y + 6.0, 17.0); }
+        y += 30.0;
+        if let Some(a) = fila(Z::Red, "Red", matches!(self.p().lugar, Lugar::Red(_)), y, 29.0) { icono_lugar(g, &Lugar::Red(String::new()), self.h, a.x + 11.0, a.y + 6.0, 17.0); }
         y += 36.0;
         sec("LUGARES", y);
         y += 22.0;
@@ -322,7 +327,7 @@ impl E {
             let Some(a) = fila(Z::Unidad(i), "", viva, y, alto - 2.0) else { break };
             let junto = alto < 40.0;
             g.texto_v(&u.texto, r(a.x + 36.0, a.y, a.w - 40.0, if junto { alto - 9.0 } else { 29.0 }), 13.0, 0xFFF2FAFF, viva, Al::Izq);
-            disco(g, a.x + 11.0, a.y + (a.h - 17.0) / 2.0, 17.0);
+            unidad(g, u.red, a.x + 11.0, a.y + (a.h - 17.0) / 2.0, 17.0);
             if u.total > 0 { medir_uso(g, r(a.x + 38.0, if junto { a.y + a.h - 6.5 } else { a.y + 28.0 }, a.w - 52.0, if junto { 3.5 } else { 5.0 }), 1.0 - u.libre as f32 / u.total as f32); }
             y += alto;
         }
@@ -343,10 +348,32 @@ impl E {
         if dos && foco { g.borde(a, 12.0, 0xA08FD8FF); }
         if self.soltar.is_some_and(|s| s.0 == k && s.1.is_none()) { g.borde(a.meter(2.0), 10.0, 0xFFFFC36B); }
         if p.lugar == Lugar::Equipo && p.busq.vacio() { self.equipo(g, a, z); return; }
-        if let Some(f) = &p.fallo { g.texto_v(f, r(a.x + 20.0, a.y + 30.0, a.w - 40.0, 40.0), 14.0, 0xFFFFD9C4, false, Al::Cen); return; }
+        if let Some(f) = &p.fallo {
+            g.texto_v(f, r(a.x + 20.0, a.y + 30.0, a.w - 40.0, 40.0), 14.0, 0xFFFFD9C4, false, Al::Cen);
+            // falta identificarse: Windows pide el usuario y la contraseña en su propia ventana
+            if p.llave {
+                let t = "Conectar con usuario y contraseña…";
+                let b = r(a.x + (a.w - g.ancho(t, 13.0, false) - 30.0) / 2.0, a.y + 80.0, g.ancho(t, 13.0, false) + 30.0, 30.0);
+                pildora(g, b, 10.0, self.sobre == Some(Z::Llave(k)));
+                g.texto_v(t, b, 13.0, 0xFFF2FAFF, false, Al::Cen);
+                z.push((b, Z::Llave(k)));
+            }
+            return;
+        }
         if p.ents.is_empty() {
-            let t = if p.cargando { if p.busq.vacio() { "Abriendo…".into() } else { format!("Buscando… {} revisados", miles(p.revisados)) } } else if p.busq.vacio() { "Esta carpeta está vacía".into() } else { "Sin resultados".to_string() };
-            g.texto_v(&t, r(a.x, a.y + 30.0, a.w, 40.0), 14.0, 0xFFA9CBE2, false, Al::Cen);
+            let red = if let Lugar::Red(s) = &p.lugar { Some(s.is_empty()) } else { None };
+            let t = if p.cargando { if red.is_some() { "Buscando en la red…".into() } else if p.busq.vacio() { "Abriendo…".into() } else { format!("Buscando… {} revisados", miles(p.revisados)) } }
+                else if red == Some(true) { "No se ve ningún equipo en la red".into() }
+                else if red == Some(false) { "Este equipo no tiene carpetas compartidas a la vista".into() }
+                else if p.busq.vacio() { "Esta carpeta está vacía".into() } else { "Sin resultados".to_string() };
+            g.texto_v(&t, r(a.x + 20.0, a.y + 30.0, a.w - 40.0, 40.0), 14.0, 0xFFA9CBE2, false, Al::Cen);
+            // con la red marcada como pública, o por una VPN, Windows no busca equipos: se explica cómo entrar igual
+            if red == Some(true) && !p.cargando {
+                for (i, l) in ["Windows no los busca si la red está marcada como pública o si se llega por una VPN.", "Para entrar a uno, escribe \\\\su-nombre en la barra de dirección: quedará anotado aquí.", "Con «Conectar unidad de red…» queda además como una unidad en «Este equipo»."].iter().enumerate() {
+                    g.texto_v(l, r(a.x + 20.0, a.y + 66.0 + i as f32 * 22.0, a.w - 40.0, 22.0), 12.5, 0xFF8FB4CE, false, Al::Cen);
+                }
+                return;
+            }
             if crate::anime::activo() && !p.cargando && a.h > 280.0 {
                 if let Some(i) = crate::anime::imagen(crate::anime::Pose::Sueno, (150.0 * g.s) as i32) { g.encajar(&i, r(a.x + a.w / 2.0 - 75.0, a.y + 76.0, 150.0, 172.0)); }
             }
@@ -430,11 +457,15 @@ impl E {
             g.redondo(q, 12.0, if s { 0x606CC6FF } else { 0x38FFFFFF }, if s { 0x38237CB8 } else { 0x0CFFFFFF });
             g.redondo(r(q.x + 6.0, q.y + 2.0, q.w - 12.0, 22.0), 9.0, 0x30FFFFFF, 0x02FFFFFF);
             g.borde(q, 12.0, if s { 0xC0B5E6FF } else { 0x48CBEBFF });
-            disco(g, q.x + 16.0, q.y + 24.0, 40.0);
+            unidad(g, u.red, q.x + 16.0, q.y + 24.0, 40.0);
             g.texto_v(&u.texto, r(q.x + 70.0, q.y + 12.0, q.w - 80.0, 22.0), 14.0, 0xFFFFFFFF, true, Al::Izq);
             if u.total > 0 {
                 medir_uso(g, r(q.x + 72.0, q.y + 40.0, q.w - 88.0, 9.0), 1.0 - u.libre as f32 / u.total as f32);
                 g.texto_v(&format!("{} libres de {}", tam(u.libre), tam(u.total)), r(q.x + 70.0, q.y + 54.0, q.w - 80.0, 20.0), 12.0, 0xFFBAD9EC, false, Al::Izq);
+            } else if u.red > 0 {
+                use crate::vecindad as red;
+                let t = match u.red { red::SUELTA => "Sin conectar · se conecta al abrirla", red::UBICACION => "Ubicación de red", _ => "Unidad de red" };
+                g.texto_v(t, r(q.x + 70.0, q.y + 38.0, q.w - 80.0, 20.0), 12.0, 0xFFBAD9EC, false, Al::Izq);
             }
             z.push((q, Z::Tarjeta(i)));
         }
@@ -464,6 +495,7 @@ impl E {
                 let f = p.ents.len() - c;
                 let s = |n: usize, u: &str, v: &str| format!("{} {}", miles(n), if n == 1 { u } else { v });
                 let l = if p.lugar == Lugar::Equipo && p.busq.vacio() { s(self.unidades.len(), "unidad", "unidades") }
+                    else if let Lugar::Red(q) = &p.lugar { if p.cargando { "Buscando en la red…".into() } else if p.fallo.is_some() { "No se pudo entrar".into() } else if q.is_empty() { s(p.ents.len(), "sitio de la red", "sitios de la red") } else { s(p.ents.len(), "carpeta compartida", "carpetas compartidas") } }
                     else if !p.busq.vacio() { format!("{}{}", s(p.ents.len(), "resultado", "resultados"), if p.cargando { "   ·   buscando…" } else if p.ents.len() >= 5000 { "   ·   hay más: afina la búsqueda" } else { "" }) }
                     else { format!("{}   ·   {}   ·   {}", s(c, "carpeta", "carpetas"), s(f, "archivo", "archivos"), tam(p.ents.iter().map(|e| e.tam).sum())) };
                 (p.lugar.nombre(), l)
@@ -684,9 +716,68 @@ fn disco(g: &G, x: f32, y: f32, d: f32) {
     g.elipse(r(x + 31.0 * k, y + 23.0 * k, 5.0 * k, 5.0 * k), 0xFFB0FFD8, 0xFF20C080);
     g.redondo(r(x + 5.0 * k, y + 24.0 * k, 18.0 * k, 3.0 * k), 1.5 * k, 0x90304A60, 0x90304A60);
 }
+/// El cable de la red: un tendido, la caja donde se enchufa y la bajada de `sube` de alto.
+fn cable(g: &G, x: f32, y: f32, w: f32, sube: f32, k: f32) {
+    let m = x + w / 2.0;
+    g.redondo(r(m - 1.5 * k, y - sube, 3.0 * k, sube + 1.5 * k), 1.0 * k, 0xFF9BEBC0, 0xFF1F9D62);
+    g.redondo(r(x, y, w, 3.6 * k), 1.8 * k, 0xFF9BEBC0, 0xFF1F9D62);
+    g.redondo(r(m - 4.0 * k, y - 1.4 * k, 8.0 * k, 6.4 * k), 1.6 * k, 0xFFF4F9FD, 0xFF8FB0C8);
+}
+/// Una unidad de red: el disco, colgado del cable. Sin conectar lleva una equis.
+fn disco_red(g: &G, x: f32, y: f32, d: f32, conectada: bool) {
+    if clara() { return con_piel(Piel::Vidrio, || disco_red(g, x, y, d, conectada)); }
+    let k = d / 40.0;
+    disco(g, x, y - 7.0 * k, d);
+    cable(g, x + 3.0 * k, y + 31.0 * k, 34.0 * k, 6.0 * k, k);
+    if !conectada {
+        let (cx, cy) = (x + 31.0 * k, y + 8.0 * k);
+        g.elipse(r(cx - 8.0 * k, cy - 8.0 * k, 16.0 * k, 16.0 * k), 0xFFFF9A8A, 0xFFD23B2E);
+        equis(g, cx, cy, 3.4 * k, 0xFFFFFFFF, (1.8 * k).max(1.0));
+    }
+}
+/// Un equipo de la red: su pantalla, enchufada al cable.
+fn equipo_red(g: &G, x: f32, y: f32, d: f32) {
+    let k = d / 18.0;
+    g.redondo(r(x + 1.5 * k, y, 15.0 * k, 10.2 * k), 1.8 * k, 0xF0EAF5FC, 0xF08FB0C8);
+    g.redondo(r(x + 2.9 * k, y + 1.4 * k, 12.2 * k, 7.4 * k), 0.9 * k, 0xFF5CC2FF, 0xFF0F4C80);
+    cable(g, x + 1.0 * k, y + 13.6 * k, 16.0 * k, 3.4 * k, k * 0.42);
+}
+/// «Red»: dos equipos unidos por el mismo cable.
+fn icono_red(g: &G, x: f32, y: f32, d: f32) {
+    let k = d / 18.0;
+    g.redondo(r(x + 1.0 * k, y + 13.6 * k, 16.0 * k, 2.4 * k), 1.2 * k, 0xFF9BEBC0, 0xFF1F9D62);
+    for (px, py) in [(x + 0.4 * k, y + 0.8 * k), (x + 9.0 * k, y + 4.4 * k)] {
+        g.redondo(r(px + 3.5 * k, py + 6.0 * k, 1.6 * k, y + 14.4 * k - py - 6.0 * k), 0.6 * k, 0xFF9BEBC0, 0xFF1F9D62);
+        g.redondo(r(px, py, 8.6 * k, 6.6 * k), 1.2 * k, 0xF0EAF5FC, 0xF08FB0C8);
+        g.redondo(r(px + 1.1 * k, py + 1.1 * k, 6.4 * k, 4.4 * k), 0.6 * k, 0xFF5CC2FF, 0xFF0F4C80);
+    }
+}
+/// El dibujo de una unidad según su clase: disco local, unidad de red (conectada o no) o ubicación de red.
+fn unidad(g: &G, clase: u8, x: f32, y: f32, d: f32) {
+    use crate::vecindad as red;
+    match clase { 0 => disco(g, x, y, d), red::UNIDAD => disco_red(g, x, y, d, true), red::SUELTA => disco_red(g, x, y, d, false), c => sitio_red(g, c, r(x, y, d, d)) }
+}
+/// Un sitio de la red por su clase: unidad, equipo, o una carpeta (compartida o guardada) sobre el cable.
+pub(super) fn sitio_red(g: &G, clase: u8, a: R) {
+    use crate::vecindad as red;
+    if clara() { return con_piel(Piel::Vidrio, || sitio_red(g, clase, a)); }
+    match clase {
+        red::UNIDAD => disco_red(g, a.x, a.y, a.w, true),
+        red::SUELTA => disco_red(g, a.x, a.y, a.w, false),
+        red::EQUIPO => equipo_red(g, a.x, a.y, a.w),
+        _ => {
+            let k = a.w / 40.0;
+            if a.w > 30.0 { crate::asoma::lisa(g, r(a.x + a.w * 0.08, a.y - a.h * 0.07, a.w * 0.84, a.h * 0.84)); } else { carpeta_icono(g, a.x + a.w * 0.06, a.y - a.h * 0.04, a.w * 0.88); }
+            cable(g, a.x + 3.0 * k, a.y + 31.0 * k, 34.0 * k, 3.0 * k, k);
+        }
+    }
+}
 fn icono_lugar(g: &G, l: &Lugar, h: HWND, x: f32, y: f32, d: f32) {
     if clara() { return con_piel(Piel::Vidrio, || icono_lugar(g, l, h, x, y, d)); }
     match l {
+        Lugar::Red(s) => if s.is_empty() { icono_red(g, x, y, d) } else { equipo_red(g, x, y, d) },
+        // una carpeta compartida o una unidad de red, vista desde su raíz
+        Lugar::Dir(p) if p.parent().is_none() && crate::vecindad::es_red(p) => disco_red(g, x, y, d, true),
         Lugar::Equipo => {
             let k = d / 18.0;
             g.redondo(r(x, y + 1.0 * k, 18.0 * k, 12.0 * k), 2.0 * k, 0xF0EAF5FC, 0xF08FB0C8);
@@ -885,6 +976,7 @@ pub(super) unsafe extern "system" fn wp(h: HWND, m: u32, w: WPARAM, l: LPARAM) -
             match e.zona(x, y) {
                 Some(Z::Pest(i) | Z::CerrarPest(i)) => e.cerrar_pest(i),
                 Some(Z::Lugar(i)) => if let Some(p) = e.lugares[i].clone() { e.pestana(Lugar::Dir(p), false) },
+                Some(Z::Red) => { e.pestana(Lugar::Red(String::new()), false); }
                 Some(Z::Unidad(i) | Z::Tarjeta(i)) => { let u = e.unidades[i].ruta.clone(); e.pestana(Lugar::Dir(u), false) }
                 _ => if let Some((k, i)) = e.item(x, y) { let n = e.t().p[k].ents[i].clone(); if n.dir { let a = e.act; e.pest[a].foco = k; e.abrir(n, true); } },
             }
@@ -898,7 +990,8 @@ pub(super) unsafe extern "system" fn wp(h: HWND, m: u32, w: WPARAM, l: LPARAM) -
             if e.item(x, y).is_some() {
                 let v: Vec<Entrada> = e.p().sel().into_iter().filter(|q| !q.zip).collect();
                 let b = !e.p().busq.vacio();
-                if v.is_empty() { e.ef.push(Ef::MenuFondo) } else { e.ef.push(Ef::Menu(v, b)) }
+                let red: Vec<Entrada> = e.p().sel().into_iter().filter(|q| q.red > 0).collect();
+                if red.len() == 1 { e.ef.push(Ef::MenuRed(red.into_iter().next().unwrap())) } else if v.is_empty() { e.ef.push(Ef::MenuFondo) } else { e.ef.push(Ef::Menu(v, b)) }
             } else if e.zona(x, y).is_none() && e.t().p.iter().any(|p| p.area.contiene(x, y)) { e.ef.push(Ef::MenuFondo); }
             drop(e);
             ejecutar(h);
@@ -965,6 +1058,7 @@ pub(super) unsafe extern "system" fn wp(h: HWND, m: u32, w: WPARAM, l: LPARAM) -
         imagenes::WM_IMAGEN => { if let Some(e) = tomar() { if e.lienzo.is_none() { e.pintar(); } else { if !e.animando { e.pintar_pared(); } SetTimer(Some(h), 5, 140, None); } } }
         // se conectó o quitó un disco
         WM_DEVICECHANGE => if let Some(mut e) = tomar() { e.leer_unidades(); e.pintar(); },
+        crate::vecindad::WM_RED => if let Some(mut e) = tomar() { e.leer_unidades(); e.pintar(); },
         WM_CLOSE => { let _ = DestroyWindow(h); }
         WM_DESTROY => {
             guardar_sesion(h);

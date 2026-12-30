@@ -28,6 +28,7 @@ mod cielo;
 mod campo;
 mod clima;
 mod asoma;
+mod vecindad;
 mod compas;
 mod config;
 mod cuidado;
@@ -219,6 +220,7 @@ fn main() {
             (Some("--mascotas"), Some(r)) => { paseo::volcar(r); return; }
             (Some("--compas"), Some(r)) => { medios::iniciar(); compas::volcar(r); return; }
             (Some("--carpetas"), Some(r)) => { asoma::volcar(r); return; }
+            (Some("--red"), Some(r)) => { vecindad::volcar(r); return; }
             (Some("--quien"), Some(r)) => { ancla::volcar_quien(r.parse().unwrap_or(0)); return; }
             (Some("--sanar"), _) => { ancla::volcar_sanar(); return; }
             (Some("--tareas"), r) => { tareas::volcar(r.map(String::as_str)); return; }

@@ -399,7 +399,8 @@ impl E {
         let c = &p.cuenta;
         let mut v = vec![];
         match &p.lugar {
-            Lugar::Equipo => return vec![(10, "Configuración de Windows"), (11, "Desinstalar programas"), (12, "Administrar discos"), (13, "Buscar un archivo")],
+            Lugar::Equipo => return vec![(10, "Configuración de Windows"), (11, "Desinstalar programas"), (12, "Administrar discos"), (15, "Conectar unidad de red"), (13, "Buscar un archivo")],
+            Lugar::Red(_) => return vec![(15, "Conectar unidad de red"), (16, "Desconectar unidad de red"), (17, "Ver la red en el Explorador de Windows"), (6, "Copiar la ruta")],
             Lugar::Zip(..) => return vec![(14, "Extraer todo")],
             _ => {}
         }
@@ -510,6 +511,9 @@ impl E {
             12 => abrir("diskmgmt.msc", ""),
             13 => self.foco = Foco::Buscar,
             14 => self.accion(Z::Extraer),
+            15 => self.ef.push(Ef::UnidadRed(true)),
+            16 => self.ef.push(Ef::UnidadRed(false)),
+            17 => abrir("explorer.exe", "shell:NetworkPlacesFolder"),
             _ => self.accion(Z::Terminal),
         }
     }

@@ -73,7 +73,7 @@ impl Panel {
     }
 }
 impl E {
-    pub(super) fn pilas_en(&self, p: &Panel) -> bool { self.pilas && p.grupo.is_none() && p.lugar != Lugar::Equipo && p.busq.vacio() && !p.ents.is_empty() }
+    pub(super) fn pilas_en(&self, p: &Panel) -> bool { self.pilas && p.grupo.is_none() && p.lugar != Lugar::Equipo && !matches!(p.lugar, Lugar::Red(_)) && p.busq.vacio() && !p.ents.is_empty() }
     fn cartulina(&self, g: &G, e: &Entrada, a: R, arriba: bool) {
         g.redondo(r(a.x + 1.5, a.y + 3.0, a.w, a.h), 4.0, 0x60000610, 0x60000610);
         let foto = matches!(panorama::clase_de(e), 1 | 2) && !e.nube;

@@ -222,6 +222,15 @@ Clic derecho en la barra > «Efecto al cambiar el fondo…», o el botón «Efec
 
 Los .zip se abren como carpetas (solo lectura; «Extraer todo» los descomprime al lado). El botón «Vidrio» cambia la transparencia.
 
+### Red
+
+- **«Red»**, bajo «Este equipo», junta las unidades de red, las ubicaciones de red guardadas en Windows y los equipos que se ven. Al entrar a un equipo aparecen sus carpetas compartidas.
+- **Las unidades de red** salen también en «Este equipo» con su nombre de Windows («fotos (\\\\servidor) (Z:)») y su espacio libre. Las que Windows recuerda pero no logró conectar llevan una equis: al abrirlas se conectan.
+- **Si no aparece ningún equipo**, es que Windows no los busca: pasa cuando la red está marcada como pública o cuando se llega por una VPN. Escribe `\\nombre-del-equipo` (o su dirección) en la barra de dirección; Longhorn lo anota y queda en «Red». Clic derecho > «Quitar de esta lista» lo borra.
+- **«Conectar unidad de red…»** abre la ventana de Windows para darle una letra a una carpeta compartida.
+- **Si un sitio pide usuario y contraseña**, el botón «Conectar con usuario y contraseña…» abre la ventana de Windows que los pide. Longhorn no los ve ni los guarda.
+- En «Red» no se busca, no se borra ni se renombra: eso se hace ya dentro de una carpeta compartida.
+
 ### Personalizar carpetas
 
 Clic derecho en una carpeta (o en varias a la vez) > «Personalizar carpeta…»: color, cuatro diseños (Vidrio, Clásica, Cristal y Anime), emblema y fotos en la portada, tuyas o las que hay adentro.

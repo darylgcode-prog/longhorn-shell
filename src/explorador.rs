@@ -48,19 +48,20 @@ enum Z {
     Pano, Linea, Tarea(u8), Filtro(u8), Franja,
     Nueva, Renombrar, Eliminar, Cuad, Lista, Dos, Previa, Terminal, Vidrio, Extraer, Equipo, Papelera, Lugar(usize), Unidad(usize),
     Col(Col), Tarjeta(usize), Aceptar, Cancelar, Fondo, Entrada, Tapa,
+    Red, UnidadRed, Llave(usize),
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Foco { Archivos, Buscar, Dir, Nombre }
 
 struct Panel {
     id: u32, gen: Arc<AtomicU32>, lugar: Lugar, hist: Vec<Lugar>, pos: usize, ents: Vec<Entrada>, cur: Option<usize>, ancla: usize,
-    desp: f32, meta: f32, busq: Campo, cargando: bool, fallo: Option<String>, tras: Option<String>, area: R, revisados: usize,
+    desp: f32, meta: f32, busq: Campo, cargando: bool, fallo: Option<String>, /** el fallo es que falta identificarse en la red */ llave: bool, tras: Option<String>, area: R, revisados: usize,
     /// con filtro, `ents` tiene solo lo visible y `todas` la lista completa
     filtro: u8, todas: Vec<Entrada>, cuenta: [usize; 5], pano: panorama::Pano,
     pilas: pilas::Pilas, /** viendo un montón por dentro: cómo se agrupó y cuál */ grupo: Option<(u8, String)>,
 }
 struct Pestana { p: Vec<Panel>, foco: usize }
-struct Unidad { ruta: PathBuf, texto: String, total: u64, libre: u64 }
+struct Unidad { ruta: PathBuf, texto: String, total: u64, libre: u64, /** de la red: su clase en `vecindad`; 0 si es un disco de este equipo */ red: u8 }
 /// Ventana «Personalizar carpeta».
 struct Aspecto { rutas: Vec<PathBuf>, e: Estilo, error: Option<String> }
 struct Dialogo { campo: Campo, v: Vec<Entrada>, error: Option<String> }
@@ -71,7 +72,7 @@ const WM_LATIDO: u32 = WM_USER + 47;
 impl Drop for E { fn drop(&mut self) { self.parar(); } }
 
 /// Lo que hay que hacer sin tener tomado el estado (abre menús o reparte mensajes).
-enum Ef { Ver(Vec<(PathBuf, bool)>, usize), Abrir(PathBuf), Menu(Vec<Entrada>, bool), MenuFondo, Arrastrar(Vec<PathBuf>), Aviso(String), Presentar(Vec<(PathBuf, bool)>, usize), Props(PathBuf), PedirColor, PedirFoto, Cerrar, Papelera, Terminal(PathBuf), Eliminar(Vec<PathBuf>, bool), Pegar(PathBuf), Zip(PathBuf, PathBuf), Extraer(PathBuf) }
+enum Ef { Ver(Vec<(PathBuf, bool)>, usize), Abrir(PathBuf), Menu(Vec<Entrada>, bool), MenuFondo, Arrastrar(Vec<PathBuf>), Aviso(String), Presentar(Vec<(PathBuf, bool)>, usize), Props(PathBuf), PedirColor, PedirFoto, Cerrar, Papelera, Terminal(PathBuf), Eliminar(Vec<PathBuf>, bool), Pegar(PathBuf), Zip(PathBuf, PathBuf), Extraer(PathBuf), /** identificarse en un sitio de la red */ Conectar(String), /** la ventana de Windows para conectar (o desconectar) una unidad de red */ UnidadRed(bool), MenuRed(Entrada) }
 
 struct E {
     h: HWND, s: f32, w: f32, a: f32, pest: Vec<Pestana>, act: usize, zonas: Vec<(R, Z)>, sobre: Option<Z>, sobre_i: Option<(usize, usize)>, asomo: crate::asoma::Asomo, raton: (f32, f32),
@@ -104,17 +105,19 @@ pub fn conocida(id: &GUID) -> Option<PathBuf> {
         s
     }
 }
-/// «shell:…», una ruta, un .zip o «Este equipo».
+/// «shell:…», una ruta, un .zip, «Este equipo», «Red» o un equipo de la red («\\servidor»).
 fn interpretar(t: &str) -> Option<Lugar> {
     let t = t.trim().trim_matches('"');
     let id = match t {
         "" => return None,
         "shell:MyComputerFolder" => return Some(Lugar::Equipo),
+        "shell:NetworkPlacesFolder" => return Some(Lugar::Red(String::new())),
         "shell:Personal" => Some(FOLDERID_Documents), "shell:My Pictures" => Some(FOLDERID_Pictures),
         "shell:My Music" => Some(FOLDERID_Music), "shell:Downloads" => Some(FOLDERID_Downloads), _ => None,
     };
     if let Some(i) = id { return conocida(&i).map(Lugar::Dir); }
     if t.eq_ignore_ascii_case("este equipo") { return Some(Lugar::Equipo); }
+    if t.eq_ignore_ascii_case("red") { return Some(Lugar::Red(String::new())); }
     // %VARIABLES% como en Windows
     let mut o = String::new();
     let mut partes = t.split('%');
@@ -123,6 +126,12 @@ fn interpretar(t: &str) -> Option<Lugar> {
         match (std::env::var(v), partes.next()) { (Ok(x), Some(r)) => { o.push_str(&x); o.push_str(r); } (_, r) => { o.push('%'); o.push_str(v); if let Some(r) = r { o.push('%'); o.push_str(r); } } }
     }
     if o.len() == 2 && o.ends_with(':') { o.push('\\'); }
+    // a la red no se le pregunta aquí: un equipo apagado dejaría la ventana pegada. Si no existe, lo dirá al abrirlo
+    let o = if o.starts_with("//") { o.replace('/', "\\") } else { o };
+    if let Some((_, c)) = crate::vecindad::partes(&o) {
+        let o = o.trim_end_matches('\\');
+        return Some(if c.is_empty() { Lugar::Red(o.into()) } else if imagenes::ext(Path::new(o)) == "zip" { Lugar::Zip(o.into(), String::new()) } else { Lugar::Dir(o.into()) });
+    }
     let p = PathBuf::from(o);
     if !p.is_absolute() { return None; }
     if p.is_file() { return if imagenes::ext(&p) == "zip" { Some(Lugar::Zip(p, String::new())) } else { p.parent().map(|d| Lugar::Dir(d.into())) }; }
@@ -132,7 +141,7 @@ fn interpretar(t: &str) -> Option<Lugar> {
 impl Panel {
     fn nuevo(l: Lugar) -> Panel {
         let id = ID.with(|i| { i.set(i.get() + 1); i.get() });
-        Panel { id, gen: Default::default(), lugar: l.clone(), hist: vec![l], pos: 0, ents: vec![], cur: None, ancla: 0, desp: 0.0, meta: 0.0, busq: Default::default(), cargando: true, fallo: None, tras: None, area: R::default(), revisados: 0, filtro: 0, todas: vec![], cuenta: [0; 5], pano: Default::default(), pilas: Default::default(), grupo: None }
+        Panel { id, gen: Default::default(), lugar: l.clone(), hist: vec![l], pos: 0, ents: vec![], cur: None, ancla: 0, desp: 0.0, meta: 0.0, busq: Default::default(), cargando: true, fallo: None, llave: false, tras: None, area: R::default(), revisados: 0, filtro: 0, todas: vec![], cuenta: [0; 5], pano: Default::default(), pilas: Default::default(), grupo: None }
     }
     fn lista(&self, cuad: bool) -> R { if cuad { self.area } else { r(self.area.x, self.area.y + CAB, self.area.w, self.area.h - CAB) } }
     fn cols(&self) -> usize { (((self.area.w - 20.0) / CW) as usize).max(1) }
@@ -180,7 +189,7 @@ impl Panel {
     }
     fn sel(&self) -> Vec<Entrada> { self.ents.iter().filter(|e| e.sel).cloned().collect() }
     fn rutas_sel(&self) -> Vec<PathBuf> { self.ents.iter().filter(|e| e.sel && !e.zip).map(|e| e.ruta.clone()).collect() }
-    fn cargar(&mut self, h: HWND, ocultos: bool) { self.cargando = true; self.fallo = None; cargar(h.0 as isize, self.id, self.gen.clone(), self.lugar.clone(), ocultos); }
+    fn cargar(&mut self, h: HWND, ocultos: bool) { self.cargando = true; self.fallo = None; self.llave = false; cargar(h.0 as isize, self.id, self.gen.clone(), self.lugar.clone(), ocultos); }
 }
 impl Drop for Panel { fn drop(&mut self) { self.gen.fetch_add(1, std::sync::atomic::Ordering::Relaxed); } }
 
@@ -192,8 +201,8 @@ pub fn abrir_ventana(ruta: Option<&str>) {
         if let Some(t) = leer("sesion.txt") {
             let mut l = t.lines();
             act = l.next().and_then(|n| n.parse().ok()).unwrap_or(0);
-            // las rutas de red no se comprueban aquí: podrían congelar el arranque
-            v = l.filter(|r| !r.starts_with("\\\\")).filter_map(interpretar).collect();
+            // las pestañas que estaban en la red vuelven también: no se comprueban aquí, se abren aparte sin congelar el arranque
+            v = l.filter_map(interpretar).collect();
         }
     }
     if v.is_empty() { v.push(Lugar::Equipo); }
@@ -304,6 +313,8 @@ pub(crate) fn fecha(t: u64) -> String {
     format!("{:02}/{:02}/{} {:02}:{:02}", l.wDay, l.wMonth, l.wYear, l.wHour, l.wMinute)
 }
 fn tipo(e: &Entrada) -> String {
+    use crate::vecindad as red;
+    match e.red { red::UNIDAD => return "Unidad de red".into(), red::SUELTA => return "Sin conectar".into(), red::UBICACION => return "Acceso de red".into(), red::EQUIPO => return "Equipo de red".into(), red::COMPARTIDA => return "Carpeta de red".into(), _ => {} }
     if e.dir { return "Carpeta".into(); }
     let x = imagenes::ext(Path::new(&e.nombre));
     if x.is_empty() { "Archivo".into() } else { format!("Archivo {}", x.to_uppercase()) }
@@ -317,21 +328,36 @@ impl E {
     fn p(&self) -> &Panel { let t = self.t(); &t.p[t.foco] }
     fn pm(&mut self) -> &mut Panel { let t = &mut self.pest[self.act]; &mut t.p[t.foco] }
     fn leer_unidades(&mut self) {
+        use crate::vecindad as red;
         let m = unsafe { GetLogicalDrives() };
-        self.unidades = (0..26u8).filter(|i| m & (1 << i) != 0).map(|i| {
+        let h = self.h;
+        let mut de_red = red::unidades();
+        self.unidades = (0..26u8).filter(|i| m & (1 << i) != 0 && !red::falsa()).map(|i| {
             let ruta = format!("{}:\\", (b'A' + i) as char);
             let u = ws(&ruta);
             let (mut l, mut t, mut b) = (0u64, 0u64, [0u16; 64]);
             let clase = unsafe { GetDriveTypeW(PCWSTR(u.as_ptr())) };
-            // las de red pueden tardar mucho en contestar: no se les pregunta el espacio
-            if clase != 4 { unsafe {
+            // las de red pueden tardar mucho en contestar: su espacio se averigua aparte y llega después
+            if clase == 4 {
+                (t, l) = red::espacio(h, &ruta);
+                let texto = match de_red.iter().position(|x| x.letra.eq_ignore_ascii_case(&ruta[..2])) { Some(k) => de_red.remove(k).rotulo(), None => format!("Red ({})", &ruta[..2]) };
+                return Unidad { texto, ruta: ruta.into(), total: t, libre: l, red: red::UNIDAD };
+            }
+            unsafe {
                 let _ = GetDiskFreeSpaceExW(PCWSTR(u.as_ptr()), Some(&mut l), Some(&mut t), None);
                 let _ = GetVolumeInformationW(PCWSTR(u.as_ptr()), Some(&mut b), None, None, None, None);
-            } }
+            }
             let n = String::from_utf16_lossy(&b[..b.iter().position(|c| *c == 0).unwrap_or(0)]);
-            let n = if n.is_empty() { match clase { 2 => "Extraíble", 4 => "Red", 5 => "CD o DVD", _ => "Disco local" }.into() } else { n };
-            Unidad { texto: format!("{n} ({})", &ruta[..2]), ruta: ruta.into(), total: t, libre: l }
+            let n = if n.is_empty() { match clase { 2 => "Extraíble", 5 => "CD o DVD", _ => "Disco local" }.into() } else { n };
+            Unidad { texto: format!("{n} ({})", &ruta[..2]), ruta: ruta.into(), total: t, libre: l, red: 0 }
         }).collect();
+        // las que Windows recuerda pero no tiene conectadas: al abrirlas se vuelven a conectar
+        for x in de_red {
+            let ruta = x.ruta();
+            let (total, libre) = if x.conectada { red::espacio(h, &ruta.to_string_lossy()) } else { (0, 0) };
+            self.unidades.push(Unidad { texto: x.rotulo(), ruta, total, libre, red: x.clase() });
+        }
+        self.unidades.extend(red::ubicaciones().into_iter().map(|s| Unidad { texto: s.nombre, ruta: s.ruta.into(), total: 0, libre: 0, red: red::UBICACION }));
     }
     fn titular(&self) { let u = ws(&self.p().lugar.nombre()); unsafe { let _ = SetWindowTextW(self.h, PCWSTR(u.as_ptr())); } }
     fn repartir(&mut self) {
@@ -395,6 +421,7 @@ impl E {
         let z = self.p().lugar.clone();
         let l = match &z {
             Lugar::Zip(z, d) if e.zip => if e.dir { Lugar::Zip(z.clone(), format!("{d}{}/", e.nombre)) } else { self.ef.push(Ef::Zip(z.clone(), e.ruta)); return; },
+            _ if e.red == crate::vecindad::EQUIPO => Lugar::Red(e.ruta.to_string_lossy().into_owned()),
             _ if e.dir => Lugar::Dir(e.ruta),
             _ if imagenes::ext(&e.ruta) == "zip" => Lugar::Zip(e.ruta, String::new()),
             _ if crate::visor::sirve(&e.ruta) => {
@@ -417,12 +444,13 @@ impl E {
     }
     fn buscar(&mut self) {
         let (h, o) = (self.h.0 as isize, self.ocultos);
-        let todas: Vec<PathBuf> = self.unidades.iter().filter(|u| u.total > 0).map(|u| u.ruta.clone()).collect();
+        // buscar en «Este equipo» no sale a la red: sería eterno
+        let todas: Vec<PathBuf> = self.unidades.iter().filter(|u| u.total > 0 && u.red == 0).map(|u| u.ruta.clone()).collect();
         let p = self.pm();
         let q = p.busq.texto();
         (p.meta, p.desp, p.cur) = (0.0, 0.0, None);
         if q.trim().is_empty() { let h = self.h; self.pm().cargar(h, o); return; }
-        let raices = match &p.lugar { Lugar::Equipo => todas, Lugar::Dir(d) => vec![d.clone()], Lugar::Zip(..) => return };
+        let raices = match &p.lugar { Lugar::Equipo => todas, Lugar::Dir(d) => vec![d.clone()], Lugar::Zip(..) | Lugar::Red(_) => return };
         (p.cargando, p.fallo) = (true, None);
         buscar(h, p.id, p.gen.clone(), raices, &q, 0);
     }
@@ -561,8 +589,9 @@ impl E {
         let (cuad, col, asc) = (self.cuad, self.col, self.asc);
         for t in &mut self.pest { for p in &mut t.p {
             if p.id != m.panel || p.gen.load(std::sync::atomic::Ordering::Relaxed) != m.gen { continue; }
+            p.llave = matches!(m.dato, Dato::Llave(_));
             match m.dato {
-                Dato::Fallo(t) => { p.fallo = Some(t); p.cargando = false; p.ents.clear(); p.cur = None; }
+                Dato::Fallo(t) | Dato::Llave(t) => { p.fallo = Some(t); p.cargando = false; p.ents.clear(); p.cur = None; }
                 Dato::Lista(v) => {
                     let mut v = p.filtrar(v);
                     // conservar selección y cursor al refrescar
@@ -653,6 +682,9 @@ impl E {
             Z::Vidrio => girar_vidrio(),
             Z::Extraer => if let Lugar::Zip(z, _) = &self.p().lugar { let z = z.clone(); self.ef.push(Ef::Extraer(z)); },
             Z::Equipo => self.ir(Lugar::Equipo),
+            Z::Red => self.ir(Lugar::Red(String::new())),
+            Z::UnidadRed => self.ef.push(Ef::UnidadRed(true)),
+            Z::Llave(k) => if let Some(r) = self.t().p.get(k).and_then(|p| crate::vecindad::llave_de(&p.lugar)) { self.ef.push(Ef::Conectar(r)) },
             Z::Papelera => self.ef.push(Ef::Papelera),
             Z::Lugar(i) => if let Some(p) = self.lugares[i].clone() { self.ir(Lugar::Dir(p)) },
             Z::Unidad(i) | Z::Tarjeta(i) => if let Some(u) = self.unidades.get(i) { let u = u.ruta.clone(); self.ir(Lugar::Dir(u)) },
@@ -802,6 +834,38 @@ fn ejecutar(h: HWND) {
                 Ef::PedirFoto => if let Some(f) = pedir_foto(h) { let mut e = e.borrow_mut(); if let Some(a) = &mut e.asp { a.e.fotos = vec![f]; a.error = None; } e.pintar(); }
                 Ef::Abrir(p) => ops::abrir_archivo(h, &p),
                 Ef::Papelera => abrir("explorer.exe", "shell:RecycleBinFolder"),
+                Ef::Conectar(r) => {
+                    // el usuario y la contraseña los pide Windows en su ventana
+                    let n = crate::vecindad::conectar(h, &r);
+                    let mut e = e.borrow_mut();
+                    match n {
+                        0 => { let (hh, o) = (e.h, e.ocultos); for t in &mut e.pest { for p in &mut t.p { if p.llave { p.cargar(hh, o) } } } }
+                        1223 => {}
+                        n => e.ef.push(Ef::Aviso(format!("No se pudo conectar:\n{}", crate::vecindad::mensaje(n)))),
+                    }
+                    e.pintar();
+                }
+                Ef::UnidadRed(c) => {
+                    crate::vecindad::dialogo(h, c);
+                    let mut e = e.borrow_mut();
+                    e.leer_unidades();
+                    let (hh, o) = (e.h, e.ocultos);
+                    for t in &mut e.pest { for p in &mut t.p { if matches!(p.lugar, Lugar::Red(_)) { p.cargar(hh, o) } } }
+                    e.pintar();
+                }
+                Ef::MenuRed(q) => {
+                    let ruta = q.ruta.to_string_lossy().into_owned();
+                    // solo se pueden quitar los que anotó Longhorn; los que ve Windows vuelven a salir solos
+                    let anotado = q.red == crate::vecindad::EQUIPO && crate::vecindad::recordado(&ruta);
+                    let n = ops::menu_simple(h, &[("Abrir", true), ("Abrir en pestaña nueva", true), ("", false), ("Abrir en el Explorador de Windows", true), ("Quitar de esta lista", anotado)]);
+                    let mut e = e.borrow_mut();
+                    match n {
+                        Some(0) => e.abrir(q, false), Some(1) => e.abrir(q, true), Some(3) => e.ef.push(Ef::Abrir(q.ruta)),
+                        Some(4) => { crate::vecindad::olvidar(&ruta); let (hh, o) = (e.h, e.ocultos); for t in &mut e.pest { for p in &mut t.p { if p.lugar == Lugar::Red(String::new()) { p.cargar(hh, o) } } } }
+                        _ => {}
+                    }
+                    e.pintar();
+                }
                 Ef::Terminal(d) => ops::terminal(&d),
                 // lo que se está reproduciendo queda tomado: se suelta antes de borrar
                 Ef::Eliminar(v, s) => { let c = de(h).and_then(|e| { let mut e = e.borrow_mut(); e.previa = None; e.puesto = None; e.cine.take() }); if let Some(c) = c { rep::cerrar(c); } ops::eliminar(h, v, s) }
@@ -900,4 +964,33 @@ pub fn tecla(m: &MSG) -> bool {
     drop(e);
     ejecutar(m.hwnd);
     r
+}
+
+#[cfg(test)]
+mod pruebas_red {
+    use super::*;
+    #[test]
+    fn la_red_se_escribe_sin_salir_a_buscarla() {
+        // ninguno de estos equipos existe: si se saliera a buscarlos, la prueba tardaría
+        assert_eq!(interpretar("Red"), Some(Lugar::Red(String::new())));
+        assert_eq!(interpretar("\\\\no-existe-lh"), Some(Lugar::Red("\\\\no-existe-lh".into())));
+        assert_eq!(interpretar("\\\\no-existe-lh\\"), Some(Lugar::Red("\\\\no-existe-lh".into())));
+        assert_eq!(interpretar("//no-existe-lh/fotos/"), Some(Lugar::Dir("\\\\no-existe-lh\\fotos".into())));
+        assert_eq!(interpretar("\\\\no-existe-lh\\fotos\\viaje.zip"), Some(Lugar::Zip("\\\\no-existe-lh\\fotos\\viaje.zip".into(), String::new())));
+    }
+    #[test]
+    fn de_una_carpeta_compartida_se_sube_a_su_equipo() {
+        let c = Lugar::Dir("\\\\nas\\fotos\\2024".into());
+        assert_eq!(c.padre(), Some(Lugar::Dir("\\\\nas\\fotos".into())));
+        let raiz = c.padre().unwrap();
+        assert_eq!(raiz.nombre(), "fotos");
+        assert_eq!(raiz.padre(), Some(Lugar::Red("\\\\nas".into())));
+        assert_eq!(Lugar::Red("\\\\nas".into()).nombre(), "nas");
+        assert_eq!(Lugar::Red("\\\\nas".into()).padre(), Some(Lugar::Red(String::new())));
+        assert_eq!(Lugar::Red(String::new()).padre(), None);
+        // los discos siguen colgando de «Este equipo»
+        assert_eq!(Lugar::Dir("C:\\".into()).padre(), Some(Lugar::Equipo));
+        // y lo que se guarda de una pestaña vuelve a ser el mismo lugar
+        for l in [Lugar::Red(String::new()), Lugar::Red("\\\\nas".into()), raiz] { assert_eq!(interpretar(&l.texto()), Some(l)); }
+    }
 }

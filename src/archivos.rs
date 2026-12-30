@@ -16,20 +16,27 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 pub const WM_CARGA: u32 = WM_USER + 30;
 
 #[derive(Clone, PartialEq, Debug)]
-pub enum Lugar { Equipo, Dir(PathBuf), Zip(PathBuf, String) }
+pub enum Lugar { Equipo, /** «Red» (vacío) o un equipo de la red («\\servidor») */ Red(String), Dir(PathBuf), Zip(PathBuf, String) }
 
 impl Lugar {
     pub fn nombre(&self) -> String {
         match self {
             Lugar::Equipo => "Este equipo".into(),
-            Lugar::Dir(p) => p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.to_string_lossy().trim_end_matches('\\').to_string()),
+            Lugar::Red(s) => if s.is_empty() { "Red".into() } else { s.trim_start_matches('\\').to_string() },
+            // una carpeta compartida se llama como ella, no con la dirección entera
+            Lugar::Dir(p) => p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| { let t = p.to_string_lossy(); match crate::vecindad::partes(&t) { Some((_, c)) if !c.is_empty() => c.to_string(), _ => t.trim_end_matches('\\').to_string() } }),
             Lugar::Zip(z, d) => d.trim_end_matches('/').rsplit('/').next().filter(|s| !s.is_empty()).map(String::from).unwrap_or_else(|| Lugar::Dir(z.clone()).nombre()),
         }
     }
     pub fn padre(&self) -> Option<Lugar> {
         match self {
             Lugar::Equipo => None,
-            Lugar::Dir(p) => Some(p.parent().filter(|q| !q.as_os_str().is_empty()).map(|q| Lugar::Dir(q.into())).unwrap_or(Lugar::Equipo)),
+            Lugar::Red(s) => if s.is_empty() { None } else { Some(Lugar::Red(String::new())) },
+            // sobre una carpeta compartida está su equipo; sobre un disco, «Este equipo»
+            Lugar::Dir(p) => Some(match p.parent().filter(|q| !q.as_os_str().is_empty()) {
+                Some(q) => Lugar::Dir(q.into()),
+                None => match crate::vecindad::partes(&p.to_string_lossy()) { Some((s, _)) => Lugar::Red(format!("\\\\{s}")), None => Lugar::Equipo },
+            }),
             Lugar::Zip(z, d) => {
                 let t = d.trim_end_matches('/');
                 if t.is_empty() { return z.parent().map(|p| Lugar::Dir(p.into())); }
@@ -40,6 +47,7 @@ impl Lugar {
     pub fn texto(&self) -> String {
         match self {
             Lugar::Equipo => "Este equipo".into(),
+            Lugar::Red(s) => if s.is_empty() { "Red".into() } else { s.clone() },
             Lugar::Dir(p) => p.to_string_lossy().into_owned(),
             Lugar::Zip(z, d) => format!("{}\\{}", z.display(), d.replace('/', "\\")).trim_end_matches('\\').into(),
         }
@@ -51,10 +59,11 @@ impl Lugar {
 pub struct Entrada {
     pub nombre: String, min: String, pub dir: bool, pub tam: u64, pub fecha: u64, pub ruta: PathBuf,
     /** está solo en la nube: leerlo obligaría a descargarlo */ pub nube: bool, pub sel: bool,
-    /** dentro de un comprimido */ pub zip: bool,
+    /** dentro de un comprimido, o un sitio de la red: no es un archivo con el que se pueda operar */ pub zip: bool,
+    /** en «Red», qué clase de sitio es (las de `vecindad`); 0 en todo lo demás */ pub red: u8,
 }
 
-pub enum Dato { Lista(Vec<Entrada>), Hallados(Vec<Entrada>, bool, usize), Fallo(String) }
+pub enum Dato { Lista(Vec<Entrada>), Hallados(Vec<Entrada>, bool, usize), Fallo(String), /** no se pudo entrar porque falta identificarse */ Llave(String) }
 pub struct Mensaje { pub panel: u32, pub gen: u32, pub dato: Dato }
 pub static BUZON: Mutex<Vec<(isize, Mensaje)>> = Mutex::new(Vec::new());
 
@@ -78,6 +87,22 @@ pub fn cargar(h: isize, panel: u32, gen: Arc<AtomicU32>, l: Lugar, ocultos: bool
     std::thread::spawn(move || {
         let p = match &l {
             Lugar::Equipo => return enviar(h, Mensaje { panel, gen: g, dato: Dato::Lista(vec![]) }),
+            Lugar::Red(s) => {
+                use crate::vecindad as red;
+                let lista = |v: Vec<red::Sitio>| Dato::Lista(v.into_iter().map(|x| Entrada { min: x.nombre.to_lowercase(), nombre: x.nombre, dir: true, ruta: x.ruta.into(), zip: true, red: x.clase, ..Default::default() }).collect());
+                unsafe { let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED); }
+                let dato = if s.is_empty() {
+                    // lo propio sale al tiro; los equipos de la red se suman cuando contestan
+                    let mut v = red::cercanos();
+                    if !v.is_empty() { enviar(h, Mensaje { panel, gen: g, dato: lista(v.clone()) }); }
+                    for e in red::equipos() { if !v.iter().any(|x| x.ruta.eq_ignore_ascii_case(&e.ruta)) { v.push(e); } }
+                    lista(v)
+                } else {
+                    match red::compartidas(s) { Ok(v) => { red::recordar(s); lista(v) } Err(n) if red::pide_llave(n) => Dato::Llave(red::mensaje(n)), Err(n) => Dato::Fallo(red::mensaje(n)) }
+                };
+                unsafe { windows::Win32::System::Com::CoUninitialize(); }
+                return enviar(h, Mensaje { panel, gen: g, dato });
+            }
             Lugar::Zip(z, d) => {
                 let dato = match listar_zip(z, d) { Ok(v) => Dato::Lista(v), Err(e) => Dato::Fallo(format!("No se pudo abrir el comprimido: {e}")) };
                 return enviar(h, Mensaje { panel, gen: g, dato });
@@ -89,15 +114,26 @@ pub fn cargar(h: isize, panel: u32, gen: Arc<AtomicU32>, l: Lugar, ocultos: bool
         let v = unsafe { FindFirstChangeNotificationW(PCWSTR(u.as_ptr()), false, FILE_NOTIFY_CHANGE(0x1 | 0x2 | 0x4 | 0x8 | 0x10)) };
         loop {
             let dato = match std::fs::read_dir(&p) {
-                Ok(d) => Dato::Lista(d.flatten().filter_map(|e| de_disco(&e, ocultos)).collect()),
-                Err(e) => Dato::Fallo(match e.kind() {
-                    io::ErrorKind::NotFound => "Esta carpeta ya no existe.".into(),
-                    io::ErrorKind::PermissionDenied => "No tienes permiso para ver esta carpeta.".into(),
-                    _ => e.to_string(),
-                }),
+                Ok(d) => {
+                    // un equipo al que se pudo entrar queda anotado en «Red»
+                    if p.as_os_str().as_encoded_bytes().starts_with(b"\\\\") { crate::vecindad::recordar(&p.to_string_lossy()); }
+                    Dato::Lista(d.flatten().filter_map(|e| de_disco(&e, ocultos)).collect())
+                }
+                Err(e) => {
+                    // en la red, lo que falta puede ser identificarse: se ofrece conectar. Por dentro de una carpeta compartida ya es cosa de permisos
+                    let n = e.raw_os_error().unwrap_or(0) as u32;
+                    let raiz = p.parent().map_or(true, |q| q.as_os_str().is_empty());
+                    if crate::vecindad::es_red(&p) && crate::vecindad::pide_llave(n) && (n != 5 || raiz) { Dato::Llave(crate::vecindad::mensaje(n)) }
+                    else { Dato::Fallo(match e.kind() {
+                        _ if crate::vecindad::es_red(&p) && matches!(n, 51 | 53 | 59 | 64 | 67 | 121 | 1203 | 1219 | 1222 | 1231 | 1232 | 1256) => crate::vecindad::mensaje(n),
+                        io::ErrorKind::NotFound => "Esta carpeta ya no existe.".into(),
+                        io::ErrorKind::PermissionDenied => "No tienes permiso para ver esta carpeta.".into(),
+                        _ => e.to_string(),
+                    }) }
+                }
             };
             if gen.load(Relaxed) != g { break; }
-            let fallo = matches!(dato, Dato::Fallo(_));
+            let fallo = matches!(dato, Dato::Fallo(_) | Dato::Llave(_));
             enviar(h, Mensaje { panel, gen: g, dato });
             let Ok(v) = v else { return };
             if fallo { break; }
@@ -277,7 +313,8 @@ pub fn natural(a: &str, b: &str) -> Ordering {
     }
 }
 pub fn ordenar(v: &mut [Entrada], c: Col, asc: bool) {
-    v.sort_by(|a, b| b.dir.cmp(&a.dir).then_with(|| {
+    // en «Red» cada clase va junta: unidades, ubicaciones y equipos
+    v.sort_by(|a, b| a.red.cmp(&b.red).then(b.dir.cmp(&a.dir)).then_with(|| {
         let o = match c {
             Col::Nombre => Ordering::Equal,
             Col::Fecha => (a.fecha & !LOCAL).cmp(&(b.fecha & !LOCAL)),
@@ -335,6 +372,15 @@ pub fn en_lote(v: &[Entrada], patron: &str) -> Vec<(PathBuf, PathBuf)> {
 #[cfg(test)]
 mod pruebas_clase {
     use super::*;
+    #[test]
+    fn en_red_cada_clase_va_junta() {
+        let e = |n: &str, red: u8| Entrada { nombre: n.into(), min: n.to_lowercase(), dir: true, zip: true, red, ..Default::default() };
+        let mut v = vec![e("ZETA", 4), e("alfa", 4), e("fotos (\\\\nas) (Z:)", 1), e("Música del salón", 3), e("cine (\\\\nas) (Y:)", 2)];
+        for asc in [true, false] {
+            ordenar(&mut v, Col::Nombre, asc);
+            assert_eq!(v.iter().map(|x| x.red).collect::<Vec<_>>(), [1, 2, 3, 4, 4]);
+        }
+    }
     #[test]
     fn cada_cosa_en_su_tipo() {
         let e = |n: &str, dir: bool| Entrada { nombre: n.into(), min: n.to_lowercase(), dir, ..Default::default() };
