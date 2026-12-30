@@ -503,10 +503,13 @@ pub fn abiertas() -> Vec<(HWND, String, Option<std::rc::Rc<Pix>>, bool)> {
 pub fn menu_ventana(v: HWND) {
     let q = ES.with(|e| e.lista.borrow().iter().find(|x| x.h == v).map(|x| x.q.clone())).unwrap_or_default();
     let k = ancla::indice(&q);
-    let mut o = vec![];
+    // primero lo que ofrece el propio programa («Nueva ventana de incógnito» y parecidas)
+    let tareas = if nuestro(&q) { vec![] } else { crate::tareas::de(&q.exe, &q.app) };
+    let mut o: Vec<(usize, &str, bool)> = tareas.iter().enumerate().map(|(i, t)| (TAREA + i, t.titulo.as_str(), false)).collect();
+    if !o.is_empty() { o.push((0, "", false)); }
     if k.is_some() { o.push((5, "Desanclar de la barra", false)); } else if !q.nadie() && !nuestro(&q) { o.push((5, "Anclar a la barra", false)); }
     if k.is_some() { o.push((6, "Abrir otra ventana", false)); }
-    if !o.is_empty() { o.push((0, "", false)); }
+    if o.last().is_some_and(|u| u.0 != 0) { o.push((0, "", false)); }
     o.extend([(1, "Restaurar", false), (2, "Minimizar", false), (3, "Maximizar", false), (0, "", false), (4, "Cerrar", false)]);
     unsafe {
         match menu(&o) {
@@ -516,9 +519,20 @@ pub fn menu_ventana(v: HWND) {
             2 => { let _ = ShowWindowAsync(v, SW_MINIMIZE); }
             3 => { let _ = ShowWindowAsync(v, SW_MAXIMIZE); }
             4 => cerrar_ventana(v),
+            n if n >= TAREA => if let Some(t) = tareas.get(n - TAREA) { crate::tareas::abrir(t) },
             _ => {}
         }
     }
+}
+/// Desde este número, las opciones del menú son tareas del programa.
+const TAREA: usize = 100;
+/// El menú de un programa anclado que no está abierto.
+fn menu_ancla(i: usize) {
+    let tareas = ancla::todas().get(i).map(|a| crate::tareas::de(&a.quien.exe, &a.quien.app)).unwrap_or_default();
+    let mut o: Vec<(usize, &str, bool)> = tareas.iter().enumerate().map(|(i, t)| (TAREA + i, t.titulo.as_str(), false)).collect();
+    if !o.is_empty() { o.push((0, "", false)); }
+    o.extend([(1, "Abrir", false), (2, "Desanclar de la barra", false)]);
+    match menu(&o) { 1 => ancla::abrir_ancla(i), 2 => ancla::sacar(i), n if n >= TAREA => if let Some(t) = tareas.get(n - TAREA) { crate::tareas::abrir(t) }, _ => {} }
 }
 
 pub fn carpeta_icono(g: &G, x: f32, y: f32, d: f32) {
@@ -554,6 +568,7 @@ fn menu(items: &[(usize, &str, bool)]) -> usize {
 }
 
 fn menu_barra() {
+    let conversar = format!("Conversar con {}…", crate::anime::nombre());
     let n = menu(&[
         (1, "Barra lateral siempre visible", lateral::modo() == lateral::Modo::Fija),
         (5, "Barra lateral al acercar el mouse al borde", lateral::modo() == lateral::Modo::Auto),
@@ -577,7 +592,7 @@ fn menu_barra() {
         (0, "", false),
         (4, "Administrador de tareas", false),
         (0, "", false),
-        (19, "Conversar con Tsuno…", false),
+        (19, conversar.as_str(), false),
         (20, "Buscar una versión nueva", false),
         (8, concat!("Longhorn ", env!("CARGO_PKG_VERSION")), false),
         (9, "Salir y volver a Windows 11", false),
@@ -737,7 +752,7 @@ unsafe extern "system" fn wp(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                 crate::mira::cerrar();
                 menu_ventana(HWND(v as *mut _));
             }
-            Some(Z::Ancla(i)) => { pista(None); match menu(&[(1, "Abrir", false), (2, "Desanclar de la barra", false)]) { 1 => ancla::abrir_ancla(i), 2 => ancla::sacar(i), _ => {} } }
+            Some(Z::Ancla(i)) => { pista(None); menu_ancla(i); }
             Some(Z::Icono(a, b)) => { pista(None); bandeja::clic((a, b), bandeja::Clic::Menu); }
             _ => menu_barra(),
         },
@@ -745,7 +760,7 @@ unsafe extern "system" fn wp(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
         WM_VOLUMEN => crate::osd::tecla(w.0),
         WM_CAMBIO => match w.0 { 0 => crate::cambio::paso(l.0), 1 => crate::cambio::elegir(), _ => crate::cambio::cancelar() },
         WM_GLOBO => crate::globos::llegar(),
-        WM_CONFIG => crate::config::abrir_config(0),
+        WM_CONFIG => crate::config::abrir_config(if w.0 < 14 { w.0 } else { 0 }),
         WM_ACCESORIO => crate::marco::lanzar("--ejecutar"),
         WM_BANDEJA => { let v = bandeja::vistos(); ES.with(|e| e.bandeja.replace(v)); repintar(); }
         WM_DESPEJAR => despejar(),

@@ -30,7 +30,7 @@ enum Z {
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum M { Reloj, Mascota, Clima, Calendario, Musica, Unidades, Sistema, Repisa, Tareas, Notas }
 const MODULOS: [(M, &str, &str, bool); 10] = [
-    (M::Reloj, "reloj", "Reloj", true), (M::Mascota, "mascota", "Tsuno quieta", true), (M::Clima, "clima", "Clima", true), (M::Calendario, "calendario", "Calendario", true), (M::Musica, "musica", "Música", true),
+    (M::Reloj, "reloj", "Reloj", true), (M::Mascota, "mascota", "Mascota quieta", true), (M::Clima, "clima", "Clima", true), (M::Calendario, "calendario", "Calendario", true), (M::Musica, "musica", "Música", true),
     (M::Unidades, "unidades", "Unidades", true), (M::Sistema, "sistema", "Sistema", true), (M::Repisa, "repisa", "Repisa", true), (M::Tareas, "tareas", "Tareas", true), (M::Notas, "notas", "Notas", false),
 ];
 /// Orden y visibilidad elegidos; los módulos nuevos de futuras versiones se agregan al final.

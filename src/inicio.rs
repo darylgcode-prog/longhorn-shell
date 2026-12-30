@@ -156,11 +156,11 @@ pub fn abrir_app(q: &str) -> Option<String> {
     Some(a.0)
 }
 /// Órdenes que se escriben con «>» delante; también aparecen al buscar por su nombre.
-const ORDENES: [(&str, &str); 32] = [
+const ORDENES: [(&str, &str); 33] = [
     ("Bloquear el equipo", "bloquear"), ("Suspender", "suspender"), ("Apagar", "apagar"), ("Reiniciar", "reiniciar"), ("Cerrar sesión", "sesion"),
     ("Captura de pantalla", "captura"), ("Administrador de tareas", "tareas"), ("Terminal", "terminal"), ("Vaciar la papelera", "papelera"),
     ("Elegir fondo de pantalla", "fondo"), ("Colores de Longhorn", "colores"), ("Modo anime", "anime"), ("Modo juego", "juego"),
-    ("Escritorio Longhorn", "escritorio"), ("Widgets del escritorio", "widgets"), ("Ocultar o mostrar los iconos", "iconos"), ("Ventanas en 3D", "cascada"), ("Fondo Aurora vivo", "aurora"), ("Tsuno paseando", "tsuno"), ("Conversar con Tsuno", "charla"), ("Configuración de Longhorn", "config"), ("Diseño: Longhorn o XP moderno", "diseno"), ("Buscar una versión nueva", "renovar"), ("Sonidos de Longhorn", "sonidos"), ("Movimiento y sonidos", "efectos"), ("Barra lateral", "lateral"), ("Conexiones Wi-Fi", "wifi"), ("Sonido", "sonido"), ("Pantalla", "pantalla"), ("Desinstalar programas", "programas"), ("Ejecutar", "ejecutar"), ("Salir de Longhorn", "salir"),
+    ("Escritorio Longhorn", "escritorio"), ("Widgets del escritorio", "widgets"), ("Ocultar o mostrar los iconos", "iconos"), ("Ventanas en 3D", "cascada"), ("Fondo Aurora vivo", "aurora"), ("La mascota paseando", "tsuno"), ("Conversar con la mascota", "charla"), ("Cambiar de mascota", "mascota"), ("Configuración de Longhorn", "config"), ("Diseño: Longhorn o XP moderno", "diseno"), ("Buscar una versión nueva", "renovar"), ("Sonidos de Longhorn", "sonidos"), ("Movimiento y sonidos", "efectos"), ("Barra lateral", "lateral"), ("Conexiones Wi-Fi", "wifi"), ("Sonido", "sonido"), ("Pantalla", "pantalla"), ("Desinstalar programas", "programas"), ("Ejecutar", "ejecutar"), ("Salir de Longhorn", "salir"),
 ];
 /// Sin tildes ni mayúsculas, para que «musica» encuentre «Música».
 pub fn llano(t: &str) -> String { t.to_lowercase().chars().map(|c| match c { 'á' | 'à' | 'ä' => 'a', 'é' | 'è' | 'ë' => 'e', 'í' | 'ì' | 'ï' => 'i', 'ó' | 'ò' | 'ö' => 'o', 'ú' | 'ù' | 'ü' => 'u', 'ñ' => 'n', c => c }).collect() }
@@ -216,6 +216,7 @@ fn orden(o: &str) {
         "escritorio" => crate::escritorio::elegir(!crate::escritorio::activo()),
         "charla" => crate::charla::abrir_charla(0),
         "config" => crate::config::abrir_config(0),
+        "mascota" => crate::config::abrir_config(6),
         "diseno" => crate::diseno::abrir_selector(),
         "renovar" => crate::renueva::buscar_ahora(),
         "iconos" => crate::escritorio::ocultar_iconos(!crate::escritorio::ocultos()),

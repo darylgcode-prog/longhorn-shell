@@ -12,7 +12,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum T { Tsuno, Reloj, Calendario, Musica, Letras, Notas }
-const TIPOS: [(T, &str, &str); 6] = [(T::Tsuno, "tsuno", "Tsuno"), (T::Reloj, "reloj", "Reloj"), (T::Calendario, "calendario", "Calendario"), (T::Musica, "musica", "Música"), (T::Letras, "letras", "Letras de canciones"), (T::Notas, "notas", "Notas")];
+const TIPOS: [(T, &str, &str); 6] = [(T::Tsuno, "tsuno", "Mascota"), (T::Reloj, "reloj", "Reloj"), (T::Calendario, "calendario", "Calendario"), (T::Musica, "musica", "Música"), (T::Letras, "letras", "Letras de canciones"), (T::Notas, "notas", "Notas")];
 #[derive(Clone, Copy, PartialEq)]
 enum Z { Orden(medios::Orden), Nota(usize), BorrarNota(usize), NuevaNota }
 struct Ad { t: T, h: HWND, x: f32, y: f32, z: Vec<(R, Z)>, sobre: Option<Z>, clave: String }

@@ -1,4 +1,4 @@
-//! Tsuno suelta por la pantalla: camina sobre la barra, salta al borde de las ventanas, se sienta,
+//! La mascota suelta por la pantalla: camina sobre la barra, salta al borde de las ventanas, se sienta,
 //! y se duerme si no hay nadie. Se la puede tomar con el mouse y soltar donde sea.
 use crate::{alma::{self, Gesto, Hacer}, anime, gfx::*, lateral, medios, ops, sistema::*, tema};
 use std::cell::RefCell;
@@ -12,17 +12,17 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-enum P { Normal, Parpadeo, Feliz, Paso1, Paso2, Sentada1, Sentada2, SentadaOjos, Dormida, Lee, Come, Estornuda, Asombro, Regalo, Carino, Saluda, Piensa, Triste, Bosteza }
-const ARTE: [&[u8]; 19] = [
-    include_bytes!("../arte/tsuno_normal.png"), include_bytes!("../arte/tsuno_parpadeo.png"), include_bytes!("../arte/tsuno_feliz.png"), include_bytes!("../arte/tsuno_paso1.png"), include_bytes!("../arte/tsuno_paso2.png"),
-    include_bytes!("../arte/tsuno_sentada1.png"), include_bytes!("../arte/tsuno_sentada2.png"), include_bytes!("../arte/tsuno_sentada_ojos.png"), include_bytes!("../arte/tsuno_dormida.png"),
-    include_bytes!("../arte/tsuno_lee.png"), include_bytes!("../arte/tsuno_come.png"), include_bytes!("../arte/tsuno_estornuda.png"), include_bytes!("../arte/tsuno_asombro.png"), include_bytes!("../arte/tsuno_regalo.png"), include_bytes!("../arte/tsuno_carino.png"), include_bytes!("../arte/tsuno_saluda.png"), include_bytes!("../arte/tsuno_piensa.png"), include_bytes!("../arte/tsuno_triste.png"), include_bytes!("../arte/tsuno_bosteza.png"),
-];
-const ARTE_XP: [&[u8]; 19] = [
-    include_bytes!("../arte/xp/tsuno_normal.png"), include_bytes!("../arte/xp/tsuno_parpadeo.png"), include_bytes!("../arte/xp/tsuno_feliz.png"), include_bytes!("../arte/xp/tsuno_paso1.png"), include_bytes!("../arte/xp/tsuno_paso2.png"),
-    include_bytes!("../arte/xp/tsuno_sentada1.png"), include_bytes!("../arte/xp/tsuno_sentada2.png"), include_bytes!("../arte/xp/tsuno_sentada_ojos.png"), include_bytes!("../arte/xp/tsuno_dormida.png"),
-    include_bytes!("../arte/xp/tsuno_lee.png"), include_bytes!("../arte/xp/tsuno_come.png"), include_bytes!("../arte/xp/tsuno_estornuda.png"), include_bytes!("../arte/xp/tsuno_asombro.png"), include_bytes!("../arte/xp/tsuno_regalo.png"), include_bytes!("../arte/xp/tsuno_carino.png"), include_bytes!("../arte/xp/tsuno_saluda.png"), include_bytes!("../arte/xp/tsuno_piensa.png"), include_bytes!("../arte/xp/tsuno_triste.png"), include_bytes!("../arte/xp/tsuno_bosteza.png"),
-];
+enum P { Normal, Parpadeo, Feliz, Paso1, Paso2, Sentada1, Sentada2, SentadaOjos, Dormida, Lee, Come, Estornuda, Asombro, Regalo, Carino, Saluda, Piensa, Triste, Bosteza, Poder1, Poder2, Poder3 }
+macro_rules! arte {
+    ($c:literal, $p:literal) => { include_bytes!(concat!("../arte/", $c, "_", $p, ".png")) as &[u8] };
+    ($c:literal) => { [arte!($c, "normal"), arte!($c, "parpadeo"), arte!($c, "feliz"), arte!($c, "paso1"), arte!($c, "paso2"), arte!($c, "sentada1"), arte!($c, "sentada2"), arte!($c, "sentada_ojos"), arte!($c, "dormida"),
+        arte!($c, "lee"), arte!($c, "come"), arte!($c, "estornuda"), arte!($c, "asombro"), arte!($c, "regalo"), arte!($c, "carino"), arte!($c, "saluda"), arte!($c, "piensa"), arte!($c, "triste"), arte!($c, "bosteza"),
+        arte!($c, "poder1"), arte!($c, "poder2"), arte!($c, "poder3")] };
+}
+/// En el orden de `anime::vestuario`: Tsuno, Tsuno de Colina y las demás mascotas.
+const ARTE: [[&[u8]; 22]; 7] = [arte!("tsuno"), arte!("xp/tsuno"), arte!("kai"), arte!("tora"), arte!("yoru"), arte!("hoshi"), arte!("ren")];
+/// Cuánto dura el poder de una mascota.
+const PODER_MS: u64 = 3400;
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Q { Parada, Camina(f32), Sentada, Duerme, Salta { de: (f32, f32), a: isize, x: f32, t: f32 }, Cae(f32), Tomada }
 /// Medidas lógicas: ventana, y la línea donde apoya los pies (o se sienta).
@@ -33,7 +33,7 @@ const AN: f32 = 92.0;
 /// Lo que deja libre a la derecha: ahí están minimizar y cerrar.
 const BOTONES: f32 = 200.0;
 struct T { h: HWND, x: f32, y: f32, q: Q, /** ventana donde está; 0 es la barra */ base: isize, antes: RECT, hasta: u64, izq: bool, agarre: (f32, f32, bool), clave: String, visible: bool, desde: u64, animo: u64,
-    gesto: (Gesto, u64), hacer: (Hacer, u64), /** caricias: x anterior, cuánto se ha frotado, desde cuándo */ frote: (f32, f32, u64), ocupado: bool, seg: u64 }
+    gesto: (Gesto, u64), hacer: (Hacer, u64), /** caricias: x anterior, cuánto se ha frotado, desde cuándo */ frote: (f32, f32, u64), ocupado: bool, seg: u64, /** en este poder, la ninja ya apareció en otro lado */ salto: bool }
 /// La pelota, mientras se juega.
 struct Bola { h: HWND, x: f32, y: f32, vx: f32, vy: f32, hasta: u64, tomada: Option<(f32, f32, u64)> }
 thread_local! {
@@ -53,7 +53,7 @@ pub fn iniciar() {
         let Ok(h) = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE, w!("LonghornTsuno"), w!("Tsuno"), WS_POPUP, -900, -900, (W * s) as i32, (H * s) as i32, None, None, None, None) else { return };
         let x = suelo().0 * 0.7;
         // entra cayendo desde arriba
-        A.set(Some(T { h, x, y: -40.0 * s, q: Q::Cae(0.0), base: 0, antes: RECT::default(), hasta: 0, izq: false, agarre: (0.0, 0.0, false), clave: String::new(), visible: false, desde: ya(), animo: 0, gesto: (Gesto::Ninguno, 0), hacer: (Hacer::Nada, 0), frote: (0.0, 0.0, 0), ocupado: false, seg: 0 }));
+        A.set(Some(T { h, x, y: -40.0 * s, q: Q::Cae(0.0), base: 0, antes: RECT::default(), hasta: 0, izq: false, agarre: (0.0, 0.0, false), clave: String::new(), visible: false, desde: ya(), animo: 0, gesto: (Gesto::Ninguno, 0), hacer: (Hacer::Nada, 0), frote: (0.0, 0.0, 0), ocupado: false, seg: 0, salto: false }));
         SetTimer(Some(h), 1, 33, None);
     }
 }
@@ -71,6 +71,19 @@ fn hacer_gesto(a: &mut T, g: Gesto, ms: u64) {
 pub fn gesto(g: Gesto, ms: u64) { editar(|a| if a.q != Q::Duerme { hacer_gesto(a, g, ms) }) }
 pub fn venir() { let mut p = POINT::default(); unsafe { let _ = GetCursorPos(&mut p); } editar(|a| { if a.base != 0 { caer(a); } else { a.q = Q::Camina(p.x as f32); } a.gesto.0 = Gesto::Ninguno; }) }
 pub fn alimentar() { let t = alma::comer(); editar(|a| { if a.q == Q::Duerme { a.q = Q::Parada; } hacer_gesto(a, Gesto::Come, 4200) }); anime::decir(&t); }
+/// Muestra su poder: junta fuerza, lo suelta y vuelve a la calma. Si viene cayendo, lo hace al aterrizar.
+pub fn poder() {
+    let mut va = false;
+    editar(|a| if !matches!(a.q, Q::Tomada | Q::Salta { .. }) {
+        if a.q == Q::Duerme { a.q = Q::Parada; }
+        a.salto = false;
+        hacer_gesto(a, Gesto::Poder, PODER_MS + if matches!(a.q, Q::Cae(_)) { 1200 } else { 0 });
+        va = true;
+    });
+    if va { anime::decir(anime::esta().poder); }
+}
+/// Lo mismo, pedido desde Configuración: si estaba guardada, sale primero.
+pub fn pedir_poder() { if !crate::efectos::on(crate::efectos::K::Paseo) { crate::efectos::poner(crate::efectos::K::Paseo, true); } poder(); }
 /// (ancho útil, altura del borde de la barra)
 fn suelo() -> (f32, f32) {
     unsafe {
@@ -242,10 +255,15 @@ fn latir() {
         Q::Parada | Q::Sentada => {
             if a.base == 0 { a.y = piso; a.x = a.x.clamp(borde, (ancho - borde).max(borde)); }
             if duerme { if t > a.hasta { a.q = Q::Duerme; } }
-            else if t > a.hasta && !medios::sonando() || t > a.hasta + 20_000 { decidir(&mut a, s, ancho, borde, t); }
+            else if (t > a.hasta && !medios::sonando() || t > a.hasta + 20_000) && !(a.gesto.0 == Gesto::Poder && t < a.gesto.1) { decidir(&mut a, s, ancho, borde, t); }
         }
     }
     if a.q == Q::Duerme && !duerme { a.q = Q::Sentada; a.hasta = t + 2500; a.animo = t + 1500; anime::decir("¡Volviste!"); hacer_gesto(&mut a, Gesto::Saluda, 2500); a.desde = t; }
+    // la ninja se vuelve humo y aparece en otro lado
+    if a.gesto.0 == Gesto::Poder && t < a.gesto.1 && a.gesto.1 - t < PODER_MS * 2 / 5 && !a.salto && anime::mascota() == 3 && a.base == 0 && a.q == Q::Parada {
+        a.salto = true;
+        a.x = borde + azar() * (ancho - borde * 2.0).max(1.0);
+    }
     #[cfg(feature = "volcar")]
     let t1 = reloj.elapsed().as_micros();
     dibujar(&mut a, s, t);
@@ -279,9 +297,10 @@ fn decidir(a: &mut T, s: f32, ancho: f32, borde: f32, t: u64) {
     if z > 0.86 && a.base == 0 {
         // algo propio que hacer
         let e = alma::ver().energia;
-        let (g, ms) = if e < 0.35 { (Gesto::Bosteza, 2600) } else { match (azar() * 4.0) as u32 { 0 => (Gesto::Lee, 14_000), 1 => (Gesto::Piensa, 5000), 2 => (Gesto::Saluda, 2600), _ => (Gesto::Estornuda, 1300) } };
+        let (g, ms) = if e < 0.35 { (Gesto::Bosteza, 2600) } else if azar() < 0.1 { (Gesto::Poder, PODER_MS) } else { match (azar() * 4.0) as u32 { 0 => (Gesto::Lee, 14_000), 1 => (Gesto::Piensa, 5000), 2 => (Gesto::Saluda, 2600), _ => (Gesto::Estornuda, 1300) } };
         a.q = Q::Parada;
         hacer_gesto(a, g, ms);
+        if g == Gesto::Poder { a.salto = false; anime::decir(anime::esta().poder); }
         return;
     }
     if z > 0.72 && a.base == 0 {
@@ -417,13 +436,17 @@ unsafe extern "system" fn wp_bola(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
 fn sprite(p: P, izq: bool, px: i32) -> Option<Rc<Pix>> {
     I.with_borrow_mut(|m| {
         if let Some(i) = m.get(&(p, izq, px)) { return Some(i.clone()); }
-        let i = Pix::de_bytes(if crate::diseno::general() == 1 { ARTE_XP } else { ARTE }[p as usize])?;
+        let i = Pix::de_bytes(ARTE[anime::vestuario()][p as usize])?;
         let mut i = i.reducir(px, px * i.h / i.w);
         if izq { for f in i.d.chunks_mut(i.w as usize) { f.reverse(); } }
         let i = Rc::new(i);
         m.insert((p, izq, px), i.clone());
         Some(i)
     })
+}
+/// Qué cuadro del poder toca cuando le falta tanto: junta fuerza, lo suelta (dos cuadros que se alternan) y vuelve a la calma.
+fn cuadro_poder(falta: u64, t: u64) -> P {
+    if PODER_MS.saturating_sub(falta) < 600 || falta < 280 { P::Poder1 } else if t / 140 % 2 == 0 { P::Poder2 } else { P::Poder3 }
 }
 fn dibujar(a: &mut T, s: f32, t: u64) {
     let musica = medios::sonando();
@@ -450,6 +473,11 @@ fn dibujar(a: &mut T, s: f32, t: u64) {
                 Gesto::Regalo => (P::Regalo, o * 2.0, o.abs() * 3.0),
                 Gesto::Carino => (P::Carino, o * 4.0, 0.0),
                 Gesto::Bosteza => (P::Bosteza, -2.0, 0.0),
+                Gesto::Poder => match cuadro_poder(a.gesto.1 - t, t) {
+                    P::Poder1 => (P::Poder1, 0.0, 0.0),
+                    // con el aura, el peleador se despega un poco del suelo
+                    p => (p, ((t as f32) / 45.0).sin(), if anime::mascota() == 2 { 4.0 + o * 2.0 } else { 0.0 }),
+                },
             }
         }
         // con música baila
@@ -469,13 +497,16 @@ fn dibujar(a: &mut T, s: f32, t: u64) {
         {
             let g = G::en_memoria(bits, w, al, s);
             // dormida no se voltea: las zetas quedarían al revés
-            if let Some(i) = sprite(p, a.izq && matches!(p, P::Paso1 | P::Paso2 | P::Normal | P::Parpadeo | P::Sentada1 | P::Sentada2 | P::SentadaOjos), (AN * s) as i32) {
-                let alto = AN * i.h as f32 / i.w as f32;
+            // los cuadros de poder son más anchos, para que quepan sus efectos
+            let poder = matches!(p, P::Poder1 | P::Poder2 | P::Poder3);
+            let an = if poder { AN * 460.0 / 300.0 } else { AN };
+            if let Some(i) = sprite(p, a.izq && (poder || matches!(p, P::Paso1 | P::Paso2 | P::Normal | P::Parpadeo | P::Sentada1 | P::Sentada2 | P::SentadaOjos)), (an * s) as i32) {
+                let alto = an * i.h as f32 / i.w as f32;
                 let sentada = matches!(p, P::Sentada1 | P::Sentada2 | P::SentadaOjos | P::Dormida);
                 // de pie, los pies tocan la línea; sentada, la toca la falda y cuelgan las piernas
                 let y = PISO - alto * if sentada { 0.857 } else { 0.982 };
                 if !cfg!(feature = "volcar") && !sentada && matches!(a.q, Q::Parada | Q::Camina(_)) { g.halo(r(W / 2.0 - 34.0, PISO - 7.0, 68.0, 12.0), 0x80000814); }
-                g.girar(W / 2.0, PISO, giro, |g| g.imagen_libre(&i, r((W - AN) / 2.0, y, AN, alto)));
+                g.girar(W / 2.0, PISO, giro, |g| g.imagen_libre(&i, r((W - an) / 2.0, y, an, alto)));
             }
             if !globo.is_empty() {
                 let t = g.lineas(&globo, W - 30.0, 12.5, 4);
@@ -508,8 +539,9 @@ pub fn menu(h: HWND, propia: bool) {
     unsafe { let _ = SetForegroundWindow(h); }
     let paseando = on(K::Paseo);
     let bola = if BOLA.with_borrow(|b| b.is_some()) { "Guardar la pelota" } else { "Jugar a la pelota" };
-    let mut v = vec![("Conversar…", true), ("Buscar un archivo…", true), ("Darle una empanada", true), (bola, true), ("Cómo está y qué recuerda", true), ("", false)];
-    if propia { v.extend([("Siéntate un rato", true), ("Anda a pasear", true), ("", false), ("Guardar a Tsuno", true)]); }
+    let guardar_a = format!("Guardar a {}", anime::nombre());
+    let mut v = vec![("Conversar…", true), ("Buscar un archivo…", true), ("Darle una empanada", true), (bola, true), ("Mostrar su poder", true), ("Cómo está y qué recuerda", true), ("Cambiar de mascota…", true), ("", false)];
+    if propia { v.extend([("Siéntate un rato", true), ("Anda a pasear", true), ("", false), (guardar_a.as_str(), true)]); }
     else { v.push((if paseando { "Que deje de pasear" } else { "Que salga a pasear" }, true)); }
     // si se le pide algo que se hace caminando, sale primero
     let sale = || {
@@ -521,12 +553,19 @@ pub fn menu(h: HWND, propia: bool) {
         Some(1) => crate::marco::lanzar("--buscar"),
         Some(2) => { if !paseando { poner(K::Paseo, true); } alimentar() }
         Some(3) => if bola.starts_with("Guardar") || sale() { pelota() },
-        Some(4) => crate::charla::abrir_charla(1),
-        Some(6) if propia => editar(|a| { a.gesto.0 = Gesto::Ninguno; a.q = Q::Sentada; a.hasta = ya() + 180_000; }),
-        Some(6) if paseando => poner(K::Paseo, false),
-        Some(6) => { sale(); }
-        Some(7) => editar(|a| { a.q = if a.base != 0 { Q::Cae(0.0) } else { Q::Parada }; a.base = 0; a.hasta = 0; }),
-        Some(9) => poner(K::Paseo, false),
+        Some(4) => if sale() { poder() },
+        Some(5) => crate::charla::abrir_charla(1),
+        Some(6) => {
+            // quién acompaña: la que está lleva su marca
+            let t: Vec<String> = anime::MASCOTAS.iter().enumerate().map(|(i, m)| format!("{}, {}{}", m.nombre, m.titulo, if i == anime::mascota() { "   ✓" } else { "" })).collect();
+            let v: Vec<(&str, bool)> = t.iter().map(|t| (t.as_str(), true)).collect();
+            if let Some(n) = ops::menu_simple(h, &v) { anime::elegir_mascota(n); }
+        }
+        Some(8) if propia => editar(|a| { a.gesto.0 = Gesto::Ninguno; a.q = Q::Sentada; a.hasta = ya() + 180_000; }),
+        Some(8) if paseando => poner(K::Paseo, false),
+        Some(8) => { sale(); }
+        Some(9) => editar(|a| { a.q = if a.base != 0 { Q::Cae(0.0) } else { Q::Parada }; a.base = 0; a.hasta = 0; }),
+        Some(11) => poner(K::Paseo, false),
         _ => {}
     }
 }
@@ -595,4 +634,63 @@ unsafe extern "system" fn wp(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
         _ => return DefWindowProcW(h, m, w, l),
     }
     LRESULT(0)
+}
+
+/// Para las pruebas: una lámina con cada mascota en varias poses, dibujadas igual que al pasear.
+#[cfg(feature = "volcar")]
+pub fn volcar(ruta: &str) {
+    let s = 1.25f32;
+    let poses = [P::Normal, P::Feliz, P::Paso1, P::Sentada1, P::Dormida, P::Saluda, P::Poder1, P::Poder2, P::Poder3];
+    let (cw, ch) = ((W * s) as i32, (H * s) as i32);
+    let (w, h) = (cw * poses.len() as i32, ch * anime::MASCOTAS.len() as i32);
+    let mut hoja = vec![0xFF6FA8DCu32; (w * h) as usize];
+    for m in 0..anime::MASCOTAS.len() {
+        anime::probar_mascota(m);
+        for (k, p) in poses.iter().enumerate() {
+            let mut px = vec![0u32; (cw * ch) as usize];
+            {
+                let g = G::en_memoria(px.as_mut_ptr(), cw, ch, s);
+                tema::crudo(|| g.rect(r(0.0, PISO, W, 1.0), 0xFFFFFFFF));
+                let poder = matches!(p, P::Poder1 | P::Poder2 | P::Poder3);
+                let an = if poder { AN * 460.0 / 300.0 } else { AN };
+                match sprite(*p, false, (an * s) as i32) {
+                    Some(i) => { let alto = an * i.h as f32 / i.w as f32; g.imagen_libre(&i, r((W - an) / 2.0, PISO - alto * if matches!(p, P::Sentada1 | P::Dormida) { 0.857 } else { 0.982 }, an, alto)); }
+                    None => eprintln!("no se pudo abrir {p:?} de {}", anime::nombre()),
+                }
+            }
+            for y in 0..ch { for x in 0..cw {
+                let (o, d) = (px[(y * cw + x) as usize], &mut hoja[((m as i32 * ch + y) * w + k as i32 * cw + x) as usize]);
+                let a = 255 - (o >> 24);
+                let c = |n: u32| ((o >> n & 255) + (*d >> n & 255) * a / 255).min(255) << n;
+                *d = 0xFF00_0000 | c(16) | c(8) | c(0);
+            } }
+        }
+        eprintln!("{}, {}: {}", anime::nombre(), anime::esta().titulo, anime::esta().poder);
+    }
+    // BMP de 32 bits, con las filas de abajo hacia arriba
+    let mut b = Vec::with_capacity(54 + hoja.len() * 4);
+    b.extend_from_slice(b"BM"); b.extend(((54 + hoja.len() * 4) as u32).to_le_bytes()); b.extend([0; 4]); b.extend(54u32.to_le_bytes());
+    b.extend(40u32.to_le_bytes()); b.extend(w.to_le_bytes()); b.extend(h.to_le_bytes()); b.extend(1u16.to_le_bytes()); b.extend(32u16.to_le_bytes()); b.extend([0; 24]);
+    for f in hoja.chunks(w as usize).rev() { for p in f { b.extend(p.to_le_bytes()); } }
+    let _ = std::fs::write(ruta, b);
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+    #[test]
+    fn el_poder_junta_fuerza_lo_suelta_y_se_calma() {
+        assert_eq!(cuadro_poder(PODER_MS, 0), P::Poder1);
+        // si venía cayendo, espera a estar en el suelo
+        assert_eq!(cuadro_poder(PODER_MS + 1200, 0), P::Poder1);
+        assert_eq!(cuadro_poder(PODER_MS - 599, 0), P::Poder1);
+        let medio: Vec<P> = (0..8).map(|k| cuadro_poder(1500, k * 140)).collect();
+        assert!(medio.chunks(2).all(|c| c == [P::Poder2, P::Poder3]));
+        assert_eq!(cuadro_poder(279, 140), P::Poder1);
+    }
+    #[test]
+    fn cada_mascota_trae_todas_sus_imagenes() {
+        assert_eq!(ARTE.len(), anime::MASCOTAS.len() + 1);
+        for v in ARTE { for b in v { assert!(b.starts_with(b"\x89PNG") && b.len() > 500); } }
+    }
 }

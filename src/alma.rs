@@ -23,7 +23,7 @@ impl Default for Alma { fn default() -> Self { Alma { energia: 0.8, animo: 0.7, 
 pub const REGALOS: [&str; 12] = ["Concha rosada", "Pétalo que no se marchita", "Estrella de papel", "Piedrita del desierto", "Pluma azul", "Bolita de vidrio", "Hoja dorada", "Caracol en espiral", "Botón de nácar", "Copihue de papel", "Gota de ámbar", "Trocito de aurora"];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Gesto { Ninguno, Feliz, Asombro, Triste, Saluda, Piensa, Come, Lee, Estornuda, Regalo, Carino, Bosteza }
+pub enum Gesto { Ninguno, Feliz, Asombro, Triste, Saluda, Piensa, Come, Lee, Estornuda, Regalo, Carino, Bosteza, Poder }
 #[derive(Clone, PartialEq, Debug)]
 pub enum Hacer { Nada, Carpeta(PathBuf), Regalo, Avisado, Actualizar }
 #[derive(Clone, Debug)]
@@ -70,7 +70,7 @@ pub fn iniciar() {
     con(|a| { let h = segundos().saturating_sub(a.visto) as f32 / 3600.0; if a.visto > 0 { a.energia += h * 0.12; a.carino = (a.carino - h / 24.0 * 0.004).max(a.carino.min(0.15)); } a.visto = segundos(); });
     let a = ver();
     let t = hoy().1;
-    let texto = if antes.visto == 0 { "¡Hola! Soy Tsuno. Hazme clic derecho y conversamos".to_string() }
+    let texto = if antes.visto == 0 { format!("{}. Hazme clic derecho y conversamos", anime::esta().hola) }
         else if lejos >= 3 { format!("¡Qué bueno verte{}!", tu(&a)) }
         else if nuevo && [7, 30, 50, 100, 200, 365].contains(&a.dias) { format!("¡Hoy cumplimos {} días juntos!", a.dias) }
         else { format!("{}{}", match t.wHour { 0..=5 => "¡Qué tarde es", 6..=11 => "¡Buenos días", 12..=19 => "¡Buenas tardes", _ => "¡Buenas noches" }, format!("{}!", tu(&a))) };
@@ -196,13 +196,13 @@ fn notar(musica: &Option<medios::Musica>, ocupado: bool, turno: bool) -> Option<
     if !ocupado && a.carino > 0.17 && a.regalo_dia != a.ultimo_dia && a.regalos.len() < REGALOS.len() && act > 300 && anime::azar() < 0.35 {
         return Some(Novedad { texto: "¡Encontré algo para ti! Hazme clic".into(), gesto: Regalo, hacer: Hacer::Regalo, ya: false });
     }
-    if ocupado { return Some(if anime::azar() < 0.5 { nov(elegir(&["Vas muy bien", "Yo te acompaño calladita", "Un paso a la vez", "¿Guardaste los cambios?", "Hombros abajo, respira"]), Lee) } else { nov(elegir(&["¿Tomaste agua?", "Aquí sigo", "Mmm… interesante"]), Piensa) }); }
+    if ocupado { return Some(if anime::azar() < 0.5 { nov(elegir(&["Vas muy bien", anime::g("Yo te acompaño calladita", "Yo te acompaño calladito"), "Un paso a la vez", "¿Guardaste los cambios?", "Hombros abajo, respira"]), Lee) } else { nov(elegir(&["¿Tomaste agua?", "Aquí sigo", "Mmm… interesante"]), Piensa) }); }
     if a.energia < 0.25 { return Some(nov(elegir(&["Me dio sueñito…", "Una siestecita y vuelvo", "Con una empanada revivo"]), Bosteza)); }
     if anime::azar() < 0.25 { if let clima::Estado::Listo(c) = clima::estado() { return Some(match c.codigo { 51..=67 | 80..=82 => nov("Está lloviendo. ¡Sopaipillas!", Feliz), 95..=99 => nov("¡Hay tormenta! Me quedo aquí adentro", Asombro), _ if c.t >= 29.0 => nov(format!("{:.0} grados… me derrito", c.t), Triste), _ if c.t <= 6.0 => nov(format!("¡Brrr! Hacen {:.0} grados", c.t), Estornuda), _ => nov(format!("Afuera hay {:.0} grados", c.t), Piensa) }); } }
     if !a.recuerdos.is_empty() && anime::azar() < 0.18 { let i = (anime::azar() * a.recuerdos.len() as f32) as usize % a.recuerdos.len(); let r = &a.recuerdos[i]; if r.chars().count() < 60 { return Some(nov(format!("Me acordé de algo que me contaste: {r}"), Piensa)); } }
     Some(match (anime::azar() * 5.0) as u32 {
         0 => nov(elegir(&["¿Jugamos a la pelota?", "¡Lánzame la pelota!", "¿Qué hacemos?"]), Feliz),
-        1 => nov(elegir(&["¿Sabías que mis cuernos me crecieron leyendo?", "Hoy me puse la flor buena", "Vi pasar un pétalo enorme"]), Feliz),
+        1 => nov(elegir(&anime::esta().cuenta), Feliz),
         2 => nov(elegir(&["Estoy en la mejor parte del libro", "Shh, el dragón está por hablar"]), Lee),
         3 => nov("¡Achú!", Estornuda),
         _ => nov(elegir(&["¿Conversamos un rato?", "¿Una empanadita?", "Me gusta este fondo", "¡Qué rico no hacer nada!"]), Feliz),
@@ -213,11 +213,11 @@ fn notar(musica: &Option<medios::Musica>, ocupado: bool, turno: bool) -> Option<
 pub fn tocada() { con(|a| { a.animo += 0.03; a.carino += 0.004; }); HABLO.set(segundos()); }
 pub fn respuesta_toque() -> String {
     let a = ver();
-    if a.energia < 0.2 { return elegir(&["Mmm… cinco minutitos más", "Estoy hecha polvo", "¿Una empanada para la energía?"]); }
+    if a.energia < 0.2 { return elegir(&["Mmm… cinco minutitos más", anime::g("Estoy hecha polvo", "Estoy hecho polvo"), "¿Una empanada para la energía?"]); }
     if a.carino > 0.5 && anime::azar() < 0.4 { return format!("{}{}!", elegir(&["¡Me alegras el día", "¡Aquí estoy", "¡Qué bueno que estás"]), tu(&a)); }
-    elegir(&["¡Je, je!", "¡Tú puedes!", "¿Un cafecito?", "¡Me haces cosquillas!", "¡Vamos con todo!", "¿Tomaste agua?", "¡Cuidado con mis cuernos!"])
+    elegir(&["¡Je, je!", "¡Tú puedes!", "¿Un cafecito?", "¡Me haces cosquillas!", "¡Vamos con todo!", "¿Tomaste agua?", anime::esta().suyo])
 }
-pub fn acariciada() -> String { con(|a| { a.caricias += 1; a.animo += 0.08; a.carino += 0.012; }); HABLO.set(segundos()); elegir(&["¡Qué rico!", "Ji, ji, ji", "Otra vez, otra vez", "Casi me quedo dormida"]) }
+pub fn acariciada() -> String { con(|a| { a.caricias += 1; a.animo += 0.08; a.carino += 0.012; }); HABLO.set(segundos()); elegir(&["¡Qué rico!", "Ji, ji, ji", "Otra vez, otra vez", anime::g("Casi me quedo dormida", "Casi me quedo dormido")]) }
 pub fn comer() -> String {
     let llena = ver().energia > 0.95;
     con(|a| { a.comidas += 1; a.energia += 0.22; a.animo += 0.05; a.carino += 0.008; });
@@ -236,8 +236,8 @@ pub fn abrir_regalo() -> String {
 }
 pub fn como_esta() -> String {
     let a = ver();
-    let e = if a.energia < 0.2 { "muerta de sueño" } else if a.energia < 0.5 { "un poquito cansada" } else { "con hartas pilas" };
-    let m = if a.animo > 0.75 { "muy contenta" } else if a.animo > 0.5 { "tranquila" } else { "medio bajoneada" };
+    let e = if a.energia < 0.2 { anime::g("muerta de sueño", "muerto de sueño") } else if a.energia < 0.5 { anime::g("un poquito cansada", "un poquito cansado") } else { "con hartas pilas" };
+    let m = if a.animo > 0.75 { anime::g("muy contenta", "muy contento") } else if a.animo > 0.5 { anime::g("tranquila", "tranquilo") } else { anime::g("medio bajoneada", "medio bajoneado") };
     format!("Estoy {m} y {e}{}.", if a.energia < 0.4 { ". Una empanada me vendría bien" } else { "" })
 }
 

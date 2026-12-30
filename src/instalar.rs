@@ -102,7 +102,7 @@ fn registrar_en(d: &Path) {
 /// Deja Windows como estaba.
 pub fn desinstalar(callado: bool) {
     if !callado && aviso("¿Quitar Longhorn de este computador?\n\nVuelven la barra, el escritorio y las carpetas de Windows.", MB_YESNO | MB_ICONQUESTION) != IDYES { return; }
-    let todo = !callado && aviso("¿Borrar también tus ajustes, tareas, notas y los recuerdos de Tsuno?\n\nSi eliges «No», seguirán ahí por si vuelves a instalarlo. Tus archivos no se tocan.", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES;
+    let todo = !callado && aviso("¿Borrar también tus ajustes, tareas, notas y los recuerdos de tu mascota?\n\nSi eliges «No», seguirán ahí por si vuelves a instalarlo. Tus archivos no se tocan.", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES;
     relevar();
     restaurar();
     // lo que se le puso a Windows por fuera: cursores, sonidos, pantalla de bloqueo y protector
@@ -204,7 +204,7 @@ fn bienvenida(g: &G, w: f32, a: f32) {
     let ya = YA.get();
     g.texto_v(if ya { "Actualizar Longhorn" } else { "Instalar Longhorn" }, r(24.0, 26.0, w - 60.0, 34.0), 24.0, 0xFFFFFFFF, true, Al::Izq);
     g.texto_v(&format!("Versión {VERSION}"), r(24.0, 60.0, 200.0, 20.0), 12.5, 0xFF9CCDEB, false, Al::Izq);
-    let t = if ya { "Reemplaza la versión que tienes instalada. Tus ajustes, notas y Tsuno se conservan." } else { "Queda en tu menú Inicio, se abre con Windows y se actualiza sola. No pide permisos de administrador, y se quita desde Configuración > Aplicaciones." };
+    let t = if ya { "Reemplaza la versión que tienes instalada. Tus ajustes, tus notas y tu mascota se conservan." } else { "Queda en tu menú Inicio, se abre con Windows y se actualiza sola. No pide permisos de administrador, y se quita desde Configuración > Aplicaciones." };
     for (i, t) in g.lineas(t, w - 200.0, 13.5, 6).iter().enumerate() { g.texto_v(t, r(24.0, 92.0 + i as f32 * 19.0, w - 190.0, 19.0), 13.5, 0xFFE4F4FF, false, Al::Izq); }
     let so = SOBRE.get();
     for (z, n) in zonas() {

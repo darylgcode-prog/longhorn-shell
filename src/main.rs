@@ -5,6 +5,7 @@
 mod adornos;
 mod alma;
 mod ancla;
+mod tareas;
 mod anime;
 mod apagar;
 mod archivos;
@@ -213,6 +214,8 @@ fn main() {
         #[cfg(feature = "volcar")]
         match (a.first().map(String::as_str), a.get(1)) {
             (Some("--cursores"), Some(r)) => { cursores::volcar(r); return; }
+            (Some("--mascotas"), Some(r)) => { paseo::volcar(r); return; }
+            (Some("--tareas"), r) => { tareas::volcar(r.map(String::as_str)); return; }
             (Some("--instalador"), _) => { instalar::probar(); return; }
             (Some("--ajustes"), _) => { ajustes::volcar(); return; }
             (Some("--cuidado"), None) => { cuidado::volcar(); return; }

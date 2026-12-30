@@ -19,7 +19,7 @@ const LAT: f32 = 218.0;
 /// Más ancho que esto, los controles quedan demasiado lejos de su nombre.
 const ANCHO: f32 = 900.0;
 pub const ESTILOS: usize = 3;
-const PAGINAS: [(&str, u8); 14] = [("Inicio", 0), ("Sistema", 1), ("Red y Bluetooth", 2), ("Estilos", 3), ("Escritorio y barra", 13), ("Movimiento y sonidos", 11), ("Tsuno", 4), ("Aspecto de Windows", 21), ("Aplicaciones", 5), ("Cuentas", 6), ("Hora e idioma", 7), ("Accesibilidad", 8), ("Privacidad y seguridad", 9), ("Actualizaciones", 10)];
+const PAGINAS: [(&str, u8); 14] = [("Inicio", 0), ("Sistema", 1), ("Red y Bluetooth", 2), ("Estilos", 3), ("Escritorio y barra", 13), ("Movimiento y sonidos", 11), ("Mascota", 4), ("Aspecto de Windows", 21), ("Aplicaciones", 5), ("Cuentas", 6), ("Hora e idioma", 7), ("Accesibilidad", 8), ("Privacidad y seguridad", 9), ("Actualizaciones", 10)];
 /// Páginas que cuelgan de otra: (nombre, icono, de cuál). Se numeran a continuación de las principales.
 const SUB: [(&str, u8, usize); 8] = [("Sonido", 11, 1), ("Pantalla", 12, 1), ("Wi-Fi", 2, 2), ("Aplicaciones instaladas", 5, 8), ("Cuidado del equipo", 9, 1), ("Limpieza", 16, 1), ("Programas al encender", 15, 1), ("Energía", 15, 1)];
 pub const SONIDO: usize = PAGINAS.len();
@@ -129,7 +129,7 @@ fn pide_nombre() { crate::entrada::pedir("Guardar este estilo", "Un nombre", &fo
 fn acento_nuestro() { windows11::poner_acento(windows11::color_nuestro()); }
 fn vol() -> Option<f32> { medios::volumen().map(|v| v.0) }
 fn guarda_ciudad() { crate::entrada::pedir("Tu ciudad", "Por ejemplo, Caldera", "", |t| if !t.trim().is_empty() { crate::clima::ciudad(&t) }) }
-fn guarda_nombre() { crate::entrada::pedir("¿Cómo te llama Tsuno?", "Tu nombre", &alma::ver().nombre, |t| { alma::con(|a| a.nombre = t.trim().chars().take(30).collect()); alma::guardar_alma(); rep(); }) }
+fn guarda_nombre() { crate::entrada::pedir(&format!("¿Cómo te llama {}?", anime::nombre()), "Tu nombre", &alma::ver().nombre, |t| { alma::con(|a| a.nombre = t.trim().chars().take(30).collect()); alma::guardar_alma(); rep(); }) }
 
 fn pagina(p: usize) -> Vec<C> {
     use A::*;
@@ -207,7 +207,7 @@ fn pagina(p: usize) -> Vec<C> {
             c("Fondo de pantalla", "Los tuyos o de internet", 13, Hace(fondos::abrir_ventana)),
             c("Escritorio Longhorn", "Iconos y widgets propios", 13, Alterna(escritorio::activo, escritorio::elegir)),
             c("Ocultar los iconos del escritorio", "Los archivos siguen ahí", 13, Alterna(escritorio::ocultos, escritorio::ocultar_iconos)),
-            c("Modo anime", "Pétalos y colores de Tsuno", 4, Alterna(anime::activo, anime::activar)),
+            c("Modo anime", "Pétalos, fondo y colores de sakura", 4, Alterna(anime::activo, anime::activar)),
             seccion("Barra"),
             c("Barra lateral", "Reloj, clima, notas y discos", 21, Elige(lateral_n, lateral_p, &["Siempre", "Al borde", "Nunca"])),
             c("Clima", "Elegir la ciudad", 7, Hace(guarda_ciudad)),
@@ -264,7 +264,9 @@ fn pagina(p: usize) -> Vec<C> {
             v
         }
         6 => vec![
-            seccion("Tsuno"),
+            seccion("Mascota"),
+            c("Quién te acompaña", &format!("{}, {}", anime::nombre(), anime::esta().titulo), 4, Elige(anime::mascota, anime::elegir_mascota, &["Tsuno", "Kai", "Tora", "Yoru", "Hoshi", "Ren"])),
+            c("Mostrar su poder", &format!("{} Cada una tiene el suyo", anime::esta().poder), 4, Hace(crate::paseo::pedir_poder)),
             c("Conversar", "Órdenes, recordatorios y charla", 4, Hace(|| charla::abrir_charla(0))),
             c("Cómo está y qué recuerda", "Su ánimo, sus regalos y lo que le has contado", 4, Hace(|| charla::abrir_charla(1))),
             c("Conectar una IA", "Opcional: Ollama gratis, o Claude con tu clave", 4, Hace(|| charla::abrir_charla(2))),
@@ -429,7 +431,7 @@ fn pagina(p: usize) -> Vec<C> {
         _ => vec![
             seccion("Longhorn"),
             C { t: format!("Longhorn {}", env!("CARGO_PKG_VERSION")), d: match renueva::hay() { Some(v) => format!("Hay una nueva: la {}. Clic para instalarla", v.numero), None => "Buscar una versión nueva".into() }, i: 10, a: Hace(|| if renueva::hay().is_some() { renueva::actualizar() } else { renueva::buscar_ahora() }) },
-            c(nombre_ef(K::Avisos), "Tsuno te cuenta cuando sale", 14, Efecto(K::Avisos)),
+            c(nombre_ef(K::Avisos), &format!("{} te cuenta cuando sale", anime::nombre()), 14, Efecto(K::Avisos)),
             seccion("Windows"),
             ms("Windows Update", "Buscar e instalar actualizaciones", 10, "ms-settings:windowsupdate"),
             ms("Historial", "Qué se instaló", 10, "ms-settings:windowsupdate-history"),

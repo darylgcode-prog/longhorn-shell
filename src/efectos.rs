@@ -10,10 +10,10 @@ pub const TODOS: [(K, &str, &str, bool); 9] = [
     (K::Vistas, "vistas", "Miniaturas en vivo al pasar por la barra", true),
     (K::Reflejos, "reflejos", "Reflejos y animaciones", true),
     (K::Cascada, "cascada", "Ventanas en 3D con Win+Tab", true),
-    (K::Paseo, "paseo", "Tsuno paseando por la pantalla", true),
+    (K::Paseo, "paseo", "La mascota paseando por la pantalla", true),
     (K::Sonidos, "sonidos", "Sonidos", true),
     (K::Arranque, "arranque", "Animación al iniciar", true),
-    (K::Voz, "voz", "Vocecita de Tsuno", true),
+    (K::Voz, "voz", "Vocecita de la mascota", true),
     (K::Avisos, "avisos", "Avisar cuando haya una versión nueva", true),
 ];
 // 0 sin leer, 1 apagado, 2 encendido. El teclado lo consulta desde otro hilo.

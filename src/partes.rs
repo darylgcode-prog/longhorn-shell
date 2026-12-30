@@ -13,7 +13,7 @@ pub const PARTES: [(&str, &str, &str); 8] = [
     ("barra", "Barra de tareas", "La barra de abajo y sus botones"), ("inicio", "Menú Inicio", "El menú y su buscador"),
     ("lateral", "Barra lateral", "Reloj, clima, notas y discos"), ("explorador", "Explorador", "Carpetas y fondos de pantalla"),
     ("config", "Configuración", "Esta misma ventana"), ("paneles", "Paneles y avisos", "Centro rápido, avisos y miniaturas"),
-    ("charla", "Conversación", "La ventana de Tsuno"), ("visor", "Fotos y videos", "El visor y sus controles"),
+    ("charla", "Conversación", "La ventana de la mascota"), ("visor", "Fotos y videos", "El visor y sus controles"),
 ];
 /// Índice de «Todo».
 pub const TODO: usize = PARTES.len();

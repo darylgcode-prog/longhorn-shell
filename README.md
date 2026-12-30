@@ -104,6 +104,7 @@ Abre Inicio y escribe:
 - **Desde Inicio, el escritorio o el Explorer:** clic derecho > «Anclar a la barra», o arrastra el archivo, programa o carpeta hasta la barra.
 - **Ordenar:** arrastra cualquier botón a cualquier lugar. Los vecinos se corren deslizándose y el botón cae donde lo sueltes, aunque el mouse se salga de la barra o pases de largo la punta. Un anclado se mueve con todas sus ventanas, y las ventanas de un mismo programa anclado cambian de lugar entre ellas. El orden de los anclados se guarda; el lugar de las ventanas sin anclar dura mientras estén abiertas. **Quitar:** clic derecho > «Desanclar de la barra».
 - La primera vez se traen los programas que tenías anclados en Windows. Los de la Tienda hay que anclarlos de nuevo.
+- **Tareas del programa:** el clic derecho en un botón de la barra muestra arriba las tareas propias de ese programa, las mismas que ofrece en Windows: en Chrome, «Nueva ventana» y «Nueva ventana de incógnito»; en Edge, «Nueva ventana InPrivate»; en otros, las suyas. Longhorn toma solo las tareas: no lee ni muestra las listas de sitios o archivos recientes.
 
 ## Movimiento y sonidos
 
@@ -122,7 +123,10 @@ Clic derecho en la barra > «Movimiento y sonidos…». Cada cosa se enciende y 
 Tiene energía, ánimo y cariño, y se guardan entre un día y otro. No se enferma ni reclama si no estás.
 
 - **Mimos:** pásale el mouse por la cabeza de lado a lado. Un clic la saluda.
-- **Clic derecho:** conversar, buscar un archivo, darle una empanada, jugar a la pelota (la pelota también se toma y se lanza), ver cómo está.
+- **Clic derecho:** conversar, buscar un archivo, darle una empanada, jugar a la pelota (la pelota también se toma y se lanza), mostrar su poder, ver cómo está y cambiar de mascota.
+- **Otras mascotas:** clic derecho > «Cambiar de mascota…», o Configuración > «Mascota». Están Tsuno, Kai el pirata, Tora el peleador, Yoru la ninja, Hoshi la maga y Ren el samurái. Es la misma compañera con otra figura: conserva la energía, el ánimo y los recuerdos, y cambian el saludo, la forma de hablar y el poder.
+- **Poderes:** clic derecho > «Mostrar su poder», y a veces lo hacen por su cuenta. Tsuno, lluvia de pétalos; Kai, ráfaga marina; Tora, aura del tigre; Yoru, paso de sombra (desaparece en humo y aparece en otro lado); Hoshi, lluvia de estrellas; Ren, corte de luna.
+- **Son personajes propios:** ninguno copia a un personaje existente. Se dibujan por código con `arte/tsuno.py` y `arte/mascotas.py`.
 - **Hay una sola Tsuno:** en modo anime, la quieta de la barra lateral aparece solo si guardas a la que camina. Tiene el mismo menú, con «Que salga a pasear».
 - **Cuando no se ve** (ventana maximizada o guardada), los recordatorios y los avisos de versión llegan en un cartelito en la esquina.
 - **Mientras trabajas** se queda sentada o leyendo y habla poco; con el escritorio libre pasea, sigue el mouse y propone juegos.
@@ -163,7 +167,7 @@ Antes de borrar `longhorn.exe`, sal del programa. Si las carpetas quedaran sin a
 
 ## Longhorn Anime
 
-Clic derecho en la barra > «Modo anime», o en el panel rápido. Pone el tema Sakura, el fondo ilustrado, los pétalos y a Tsuno en la barra lateral. Al apagarlo vuelven tu color y tu fondo. Tsuno y el fondo son dibujos originales de este proyecto (`arte/`).
+Clic derecho en la barra > «Modo anime», o en el panel rápido. Pone el tema Sakura, el fondo ilustrado, los pétalos y a Tsuno en la barra lateral. Al apagarlo vuelven tu color y tu fondo. Las mascotas y el fondo son dibujos originales de este proyecto (`arte/`).
 
 ## Fondos de pantalla
 
