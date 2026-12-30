@@ -99,21 +99,11 @@ fn de_carpeta(p: &Path) -> Vec<Hoja> {
     }
     con.into_iter().chain(sin).chain(dirs).take(3).collect()
 }
-/// De un .zip solo los nombres: nada se descomprime.
+/// De un comprimido solo los nombres, y solo si su lista se lee sin descomprimir (.zip, 7z, RAR).
 fn del_zip(p: &Path) -> Vec<Hoja> {
     use std::os::windows::fs::MetadataExt;
     if std::fs::metadata(p).map_or(true, |m| m.file_attributes() & NUBE != 0) { return vec![]; }
-    let Ok(f) = std::fs::File::open(p) else { return vec![] };
-    let Ok(mut a) = zip::ZipArchive::new(std::io::BufReader::new(f)) else { return vec![] };
-    let mut v = vec![];
-    for i in 0..a.len().min(400) {
-        let Ok(e) = a.by_index_raw(i) else { continue };
-        let n = e.name().replace('\\', "/");
-        let Some(nombre) = n.rsplit('/').next().filter(|x| !x.is_empty() && *x != "..") else { continue };
-        v.push(Hoja { ruta: PathBuf::from(nombre), clase: Clase::Nombre });
-        if v.len() >= 3 { break; }
-    }
-    v
+    crate::comprimidos::nombres(p, 3).into_iter().map(|n| Hoja { ruta: PathBuf::from(n), clase: Clase::Nombre }).collect()
 }
 fn imagen(h: HWND, o: &Hoja, px: i32) -> Option<Arc<Pix>> {
     let x = imagenes::ext(&o.ruta);

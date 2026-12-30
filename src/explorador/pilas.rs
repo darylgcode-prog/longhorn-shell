@@ -22,7 +22,7 @@ fn por_tipo(e: &Entrada) -> (i64, String) {
     let (o, n) = match x.as_str() {
         "pdf" => (4, "PDF"), "doc" | "docx" | "odt" | "rtf" => (5, "Word"), "xls" | "xlsx" | "xlsm" | "csv" | "ods" => (6, "Planillas"), "ppt" | "pptx" | "odp" => (7, "Presentaciones"),
         "dwg" | "dxf" | "skp" | "rvt" | "ifc" | "stl" | "step" | "blend" => (8, "Planos y 3D"), "txt" | "md" | "log" => (9, "Textos"),
-        "zip" | "rar" | "7z" | "gz" | "tar" => (11, "Comprimidos"), "exe" | "msi" | "lnk" | "bat" | "appx" | "msix" => (12, "Programas"),
+        "zip" | "rar" | "7z" | "gz" | "tar" | "tgz" | "xz" | "txz" | "bz2" | "tbz2" | "zst" | "tzst" | "iso" => (11, "Comprimidos"), "exe" | "msi" | "lnk" | "bat" | "appx" | "msix" => (12, "Programas"),
         _ => match panorama::clase_de(e) { 1 => (1, "Fotos"), 2 => (2, "Videos"), 3 => (3, "Música"), 4 => (10, "Documentos"), _ => (13, "Otros") },
     };
     (o, n.into())

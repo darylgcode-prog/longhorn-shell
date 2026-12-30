@@ -618,12 +618,12 @@ fn frac_en(e: &El, x0: i32, y0: i32, px: i32, py: i32) -> Option<f32> {
 impl Piel {
     /// Lee una piel. `None` si el archivo no es una piel que se pueda mostrar.
     pub fn abrir(ruta: &Path) -> Option<Piel> {
-        let mut z = zip::ZipArchive::new(std::io::BufReader::new(std::fs::File::open(ruta).ok()?)).ok()?;
+        let mut z = rf_archive::ZipArchive::new(std::io::BufReader::new(std::fs::File::open(ruta).ok()?)).ok()?;
         let (mut arch, mut total) = (HashMap::new(), 0usize);
         for i in 0..z.len().min(4000) {
             let Ok(f) = z.by_index(i) else { continue };
             if f.is_dir() { continue; }
-            let n = f.name().replace('\\', "/").to_lowercase();
+            let Ok(n) = f.name().map(|n| n.replace('\\', "/").to_lowercase()) else { continue };
             let n = n.rsplit('/').next().unwrap_or("").to_string();
             // solo lo que una piel necesita, y nada se escribe en el disco
             if !["wms", "bmp", "png", "jpg", "jpeg", "gif", "js"].contains(&n.rsplit('.').next().unwrap_or("")) { continue; }

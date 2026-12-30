@@ -108,7 +108,7 @@ impl E {
     }
     /// Dice qué carpeta o .zip tiene el mouse encima, para que se abra. Devuelve si hay que echar a andar el reloj.
     pub(super) fn asomar(&mut self) -> bool {
-        let p = self.sobre_i.filter(|_| self.cuad).and_then(|(k, i)| self.t().p.get(k).and_then(|p| p.ents.get(i))).filter(|e| !e.zip && (e.dir || imagenes::ext(Path::new(&e.nombre)) == "zip")).map(|e| e.ruta.clone());
+        let p = self.sobre_i.filter(|_| self.cuad).and_then(|(k, i)| self.t().p.get(k).and_then(|p| p.ents.get(i))).filter(|e| !e.zip && (e.dir || crate::comprimidos::es(Path::new(&e.nombre)))).map(|e| e.ruta.clone());
         self.asomo.sobre(p.as_deref())
     }
     pub(super) fn dibujar_icono(&self, g: &G, e: &Entrada, a: R, mini: bool) {
@@ -116,7 +116,7 @@ impl E {
         if e.red > 0 { sitio_red(g, e.red, a); return; }
         // las carpetas son nuestras: vidrio ámbar que se ve nítido a cualquier tamaño
         if e.dir { carpeta_viva(g, &e.ruta, a, self.h, if e.zip { 0.0 } else { self.asomo.valor(&e.ruta) }); return; }
-        if imagenes::ext(Path::new(&e.nombre)) == "zip" { zip_vivo(g, Some(e.ruta.as_path()).filter(|_| !e.zip && !e.nube), a, self.h, self.asomo.valor(&e.ruta)); return; }
+        if let Some(c) = crate::comprimidos::clase(Path::new(&e.nombre)) { zip_vivo(g, Some(e.ruta.as_path()).filter(|_| !e.zip && !e.nube), a, self.h, self.asomo.valor(&e.ruta)); etiqueta(g, a, c); return; }
         match self.imagen(e, a.w, mini) { Some(i) => { g.encajar(&i, a); } None => hoja(g, a) }
     }
 
@@ -131,6 +131,7 @@ impl E {
         self.lateral(g, h, &mut z);
         for k in 0..self.t().p.len() { self.panel(g, k, &mut z); }
         self.detalles(g, w, h);
+        self.extrayendo(g, w, h, &mut z);
         if clara() && unsafe { !IsZoomed(self.h).as_bool() } { con_piel(Piel::Vidrio, || for i in 0..3 { let d = i as f32; g.borde(r(d, d, w - 2.0 * d, h - 2.0 * d), 8.0 - d, 0xFF2466DC); }); }
         if self.previa.is_some() { con_piel(Piel::Vidrio, || self.vista_previa(g, w, h, &mut z)); }
         if self.dlg.is_some() { self.dialogo(g, w, h, &mut z); }
@@ -308,13 +309,25 @@ impl E {
         y += 36.0;
         sec("LUGARES", y);
         y += 22.0;
-        for (i, l) in LUGARES.iter().enumerate() {
-            let viva = act.is_some() && act == self.lugares[i];
-            if let Some(a) = fila(Z::Lugar(i), l.0, viva, y, 29.0) { glifo(g, i, a.x + 11.0, a.y + 6.0); }
+        // la fila que se lleva el mouse: las demás le abren su puesto y ella lo sigue, por encima
+        let mov = self.mueve.as_ref().filter(|m| m.va);
+        let flota = |g: &G, a: R| g.borde(a, 9.0, 0xE0FFC36B);
+        let (y_lug, mut suelta) = (y, None);
+        let tomado = mov.and_then(|m| match m.z { Z::Lugar(i) => Some((i as u8, m.a)), Z::Papelera => Some((6, m.a)), _ => None });
+        let orden = match tomado { Some((k, a)) => super::con_movida(&self.orden_lug, &k, a), None => self.orden_lug.clone() };
+        let mut lugar = |k: u8, y: f32| {
+            let i = k as usize;
+            let (q, t, viva) = if i < LUGARES.len() { (Z::Lugar(i), LUGARES[i].0, act.is_some() && act == self.lugares[i]) } else { (Z::Papelera, "Papelera", false) };
+            let a = fila(q, t, viva, y, 29.0);
+            if let Some(a) = a { glifo(g, i, a.x + 11.0, a.y + 6.0); }
+            a
+        };
+        for k in orden {
+            if tomado.is_some_and(|t| t.0 == k) { suelta = Some(k); } else { lugar(k, y); }
             y += 30.0;
         }
-        if let Some(a) = fila(Z::Papelera, "Papelera", false, y, 29.0) { glifo(g, 6, a.x + 11.0, a.y + 6.0); }
-        y += 37.0;
+        if let Some(k) = suelta { if let Some(a) = lugar(k, (self.raton.1 - 14.5).clamp(y_lug, y_lug + 180.0)) { flota(g, a); } }
+        y += 7.0;
         if y + 60.0 < fin { sec("UNIDADES", y); }
         y += 22.0;
         // con muchas unidades se aprietan un poco; si aun así no caben, queda el acceso a todas
@@ -322,16 +335,27 @@ impl E {
         let alto = ((fin - y) / n.max(1) as f32).clamp(27.0, 42.0);
         let caben = ((fin - y) / alto).max(0.0) as usize;
         let ver = if n > caben { caben.saturating_sub(1) } else { n };
-        for (i, u) in self.unidades.iter().take(ver).enumerate() {
+        self.lat.set((y_lug, y, alto, ver));
+        let y_uni = y;
+        let tomada = mov.and_then(|m| if let Z::Unidad(i) = m.z { Some((i, m.a)) } else { None }).filter(|t| t.0 < ver);
+        let puestos: Vec<usize> = match tomada { Some((i, a)) => super::con_movida(&(0..ver).collect::<Vec<_>>(), &i, a), None => (0..ver).collect() };
+        let mut una = |i: usize, y: f32| -> Option<R> {
+            let u = &self.unidades[i];
             let viva = act.as_ref() == Some(&u.ruta);
-            let Some(a) = fila(Z::Unidad(i), "", viva, y, alto - 2.0) else { break };
+            let a = fila(Z::Unidad(i), "", viva, y, alto - 2.0)?;
             let junto = alto < 40.0;
             g.texto_v(&u.texto, r(a.x + 36.0, a.y, a.w - 40.0, if junto { alto - 9.0 } else { 29.0 }), 13.0, 0xFFF2FAFF, viva, Al::Izq);
             unidad(g, u.red, a.x + 11.0, a.y + (a.h - 17.0) / 2.0, 17.0);
             if u.total > 0 { medir_uso(g, r(a.x + 38.0, if junto { a.y + a.h - 6.5 } else { a.y + 28.0 }, a.w - 52.0, if junto { 3.5 } else { 5.0 }), 1.0 - u.libre as f32 / u.total as f32); }
+            Some(a)
+        };
+        for i in puestos {
+            if tomada.is_some_and(|t| t.0 == i) { y += alto; continue; }
+            if una(i, y).is_none() { break; }
             y += alto;
         }
-        if n > ver { fila(Z::Equipo, &format!("Ver {} más…", n - ver), false, y, 25.0); }
+        if let Some((i, _)) = tomada { if let Some(a) = una(i, (self.raton.1 - alto / 2.0).clamp(y_uni, y_uni + alto * ver.saturating_sub(1) as f32)) { flota(g, a); } }
+        if n > ver { fila(Z::Equipo, &format!("Ver {} más…", n - ver), false, y_uni + alto * ver as f32, 25.0); }
     }
     fn panel(&mut self, g: &G, k: usize, z: &mut Vec<(R, Z)>) {
         if !self.pilas_en(&self.pest[self.act].p[k]) { let a = self.act; self.pest[a].p[k].pilas.alto = 0.0; }
@@ -352,7 +376,7 @@ impl E {
             g.texto_v(f, r(a.x + 20.0, a.y + 30.0, a.w - 40.0, 40.0), 14.0, 0xFFFFD9C4, false, Al::Cen);
             // falta identificarse: Windows pide el usuario y la contraseña en su propia ventana
             if p.llave {
-                let t = "Conectar con usuario y contraseña…";
+                let t = if matches!(p.lugar, Lugar::Zip(..)) { "Escribir la contraseña…" } else { "Conectar con usuario y contraseña…" };
                 let b = r(a.x + (a.w - g.ancho(t, 13.0, false) - 30.0) / 2.0, a.y + 80.0, g.ancho(t, 13.0, false) + 30.0, 30.0);
                 pildora(g, b, 10.0, self.sobre == Some(Z::Llave(k)));
                 g.texto_v(t, b, 13.0, 0xFFF2FAFF, false, Al::Cen);
@@ -504,6 +528,27 @@ impl E {
         };
         g.texto_v(&t, r(a.x + 68.0, a.y + 9.0, a.w - 84.0, 22.0), 15.5, 0xFFFFFFFF, true, Al::Izq);
         g.texto_v(&l, r(a.x + 68.0, a.y + 31.0, a.w - 84.0, 18.0), 12.5, 0xFFC9E6F8, false, Al::Izq);
+    }
+    /// La extracción en curso: cuánto lleva y una equis para detenerla. Va a la derecha de la franja de detalles.
+    fn extrayendo(&self, g: &G, w: f32, h: f32, z: &mut Vec<(R, Z)>) {
+        let Some(x) = &self.extrae else { return };
+        use std::sync::atomic::Ordering::Relaxed;
+        let (hecho, total) = (x.a.hecho.load(Relaxed), x.a.total.load(Relaxed));
+        let ancho = 300.0f32.min(w * 0.45);
+        let a = r(w - 20.0 - ancho, h - DET + 15.0, ancho, DET - 32.0);
+        g.redondo(a, 10.0, 0xE00A2238, 0xE0061424);
+        g.borde(a, 10.0, 0x80CBEBFF);
+        let nombre: String = x.z.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let parando = x.a.parar.load(Relaxed);
+        let t = if parando { "Deteniendo…".to_string() } else if total > 0 { format!("{} %   ·   Extrayendo {nombre}", (hecho.min(total) * 100 / total)) } else { format!("Extrayendo {nombre}…") };
+        g.texto_v(&t, r(a.x + 12.0, a.y + 5.0, a.w - 48.0, 18.0), 12.5, 0xFFF2FAFF, false, Al::Izq);
+        let b = r(a.x + 12.0, a.y + a.h - 12.0, a.w - 48.0, 5.0);
+        g.redondo(b, 2.5, 0xA0020812, 0x60305878);
+        if total > 0 { g.redondo(r(b.x, b.y, (b.w * (hecho.min(total) as f32 / total as f32)).max(b.h), b.h), 2.5, 0xFFB5F0FF, 0xFF2C9AE0); }
+        let c = r(a.x + a.w - 31.0, a.y + (a.h - 24.0) / 2.0, 24.0, 24.0);
+        if self.sobre == Some(Z::NoExtraer) { pildora(g, c, 8.0, true); }
+        g.texto_v("✕", c, 12.0, 0xFFF2FAFF, false, Al::Cen);
+        z.push((c, Z::NoExtraer));
     }
     fn vista_previa(&self, g: &G, w: f32, h: f32, z: &mut Vec<(R, Z)>) {
         g.rect(r(0.0, 0.0, w, h), 0x9803080F);
@@ -672,6 +717,16 @@ pub(super) fn icono_grande(g: &G, l: &Lugar, h: HWND, x: f32, y: f32, d: f32) { 
 pub fn carpeta_de(g: &G, p: &Path, a: R, h: HWND) { carpeta_viva(g, p, a, h, 0.0) }
 /// La carpeta abierta `v` (0 cerrada, 1 del todo), asomando lo que guarda.
 pub fn carpeta_viva(g: &G, p: &Path, a: R, h: HWND, v: f32) { if clara() { return con_piel(Piel::Vidrio, || carpeta_viva(g, p, a, h, v)); } crate::asoma::carpeta(g, p, a, h, v) }
+/// La marquita que distingue a los comprimidos que no son .zip: «7Z», «RAR», «TAR», «ISO»… Solo en los iconos grandes.
+pub fn etiqueta(g: &G, a: R, c: &str) {
+    let d = a.w.min(a.h);
+    if d <= 30.0 || c == "ZIP" { return; }
+    let k = d / 48.0;
+    let (c1, c2) = match c { "7Z" => (0xFF3FC7B0, 0xFF12806E), "RAR" => (0xFF9A7CF2, 0xFF5A3CC0), "ISO" => (0xFF9FB4C8, 0xFF5C7288), "TAR" => (0xFFF0A040, 0xFFB86A10), _ => (0xFF5AB0F0, 0xFF1E6CC0) };
+    let an = (g.ancho(c, 8.5 * k, true) + 9.0 * k).max(18.0 * k);
+    let b = r(a.x + (a.w + d) / 2.0 - an - 1.0 * k, a.y + (a.h + d) / 2.0 - 14.5 * k, an, 12.5 * k);
+    crate::tema::crudo(|| { g.redondo(b, 3.5 * k, c1, c2); g.borde(b, 3.5 * k, 0xD0FFFFFF); g.texto(c, b, 8.5 * k, 0xFFFFFFFF, true, Al::Cen); });
+}
 /// Un .zip, con su cierre corrido `v`. Sin `p` es solo el dibujo.
 pub fn zip_vivo(g: &G, p: Option<&Path>, a: R, h: HWND, v: f32) { if clara() { return con_piel(Piel::Vidrio, || zip_vivo(g, p, a, h, v)); } crate::asoma::zip(g, p, a, h, v) }
 pub(super) fn miles(n: usize) -> String {
@@ -873,6 +928,11 @@ pub(super) unsafe extern "system" fn wp(h: HWND, m: u32, w: WPARAM, l: LPARAM) -
             let Some(mut e) = tomar() else { return LRESULT(0) };
             let (x, y) = raton(l, e.s);
             e.raton = (x, y);
+            if e.mueve.is_some() {
+                // si el botón ya no está apretado, el aviso de soltarlo se perdió: se deja como estaba
+                if w.0 & 1 == 0 { e.mueve = None; e.pintar(); drop(e); let _ = ReleaseCapture(); } else { e.mover_fila(y); }
+                return LRESULT(0);
+            }
             if let (Some((x0, y0, i, _)), true) = (e.baja, w.0 & 1 != 0) {
                 if (x - x0).abs() + (y - y0).abs() > 7.0 {
                     e.baja = None;
@@ -918,6 +978,14 @@ pub(super) unsafe extern "system" fn wp(h: HWND, m: u32, w: WPARAM, l: LPARAM) -
             e.raton = (x, y);
             e.baja = None;
             let z = e.zona(x, y);
+            if let (Some(q @ (Z::Lugar(_) | Z::Papelera | Z::Unidad(_))), true) = (z, m == WM_LBUTTONDOWN && !e.modal() && e.previa.is_none()) {
+                // puede ser un clic o el comienzo de un arrastre para cambiarla de puesto: se sabe al mover o al soltar
+                e.mueve = Some(Mueve { z: q, y0: y, va: false, a: 0 });
+                e.pintar();
+                drop(e);
+                SetCapture(h);
+                return LRESULT(0);
+            }
             if z == Some(Z::Linea) && m == WM_LBUTTONDOWN && !e.modal() {
                 if let Some(k) = e.t().p.iter().position(|p| p.area.contiene(x, y)) { let a = e.act; e.pest[a].foco = k; }
                 e.pm().ir_linea(x);
@@ -957,6 +1025,16 @@ pub(super) unsafe extern "system" fn wp(h: HWND, m: u32, w: WPARAM, l: LPARAM) -
         WM_LBUTTONUP => {
             let Some(mut e) = tomar() else { return LRESULT(0) };
             let (x, y) = raton(l, e.s);
+            if let Some(mv) = e.mueve.take() {
+                let fue = mv.va;
+                if fue { e.dejar_fila(mv); e.pintar(); }
+                drop(e);
+                let _ = ReleaseCapture();
+                if fue { return LRESULT(0); }
+                // no se movió: fue un clic, y sigue como siempre
+                let Some(otra) = tomar() else { return LRESULT(0) };
+                e = otra;
+            }
             if e.banda.take().is_some() | e.tirar.take().is_some() { drop(e); let _ = ReleaseCapture(); if let Some(e) = tomar() { e.pintar(); } return LRESULT(0); }
             if let Some((_, _, i, true)) = e.baja.take() { e.pm().elegir(i, false, false); }
             else if let Some(z) = e.zona(x, y) { if !(z == Z::Buscar || (z == Z::Barra && e.foco == Foco::Dir)) { e.accion(z); } }
@@ -1021,7 +1099,9 @@ pub(super) unsafe extern "system" fn wp(h: HWND, m: u32, w: WPARAM, l: LPARAM) -
         WM_TIMER => match w.0 {
             // una carpeta se está abriendo o cerrando
             6 => if let Some(mut e) = tomar() { if !e.asomo.paso() { let _ = KillTimer(Some(h), 6); } if e.lienzo.is_none() { e.pintar(); } else if !e.animando { e.pintar_pared(); } },
-            5 => { let _ = KillTimer(Some(h), 5); if let Some(e) = tomar() { e.pintar(); } } _ => { let _ = KillTimer(Some(h), w.0); let _ = PostMessageW(Some(h), WM_CARGA, WPARAM(0), LPARAM(0)); } },
+            5 => { let _ = KillTimer(Some(h), 5); if let Some(e) = tomar() { e.pintar(); } }
+            // quedó algo de un comprimido por atender
+            9 => { let _ = KillTimer(Some(h), 9); super::atender_comp(h); } _ => { let _ = KillTimer(Some(h), w.0); let _ = PostMessageW(Some(h), WM_CARGA, WPARAM(0), LPARAM(0)); } },
         WM_CARGA => {
             let ms: Vec<Mensaje> = { let mut b = BUZON.lock().unwrap(); let (a, o) = std::mem::take(&mut *b).into_iter().partition(|x| x.0 == h.0 as isize); *b = o; a.into_iter().map(|x: (isize, Mensaje)| x.1).collect() };
             match tomar() {
@@ -1059,7 +1139,15 @@ pub(super) unsafe extern "system" fn wp(h: HWND, m: u32, w: WPARAM, l: LPARAM) -
         // se conectó o quitó un disco
         WM_DEVICECHANGE => if let Some(mut e) = tomar() { e.leer_unidades(); e.pintar(); },
         crate::vecindad::WM_RED => if let Some(mut e) = tomar() { e.leer_unidades(); e.pintar(); },
-        WM_CLOSE => { let _ = DestroyWindow(h); }
+        super::WM_EXTRAE => super::atender_comp(h),
+        // otra ventana se quedó con el mouse a medio arrastre: la fila vuelve a su puesto
+        WM_CAPTURECHANGED => if let Some(mut e) = tomar() { if e.mueve.take().is_some() { e.pintar(); } },
+        WM_CLOSE => {
+            // cerrar a media extracción la dejaría por la mitad
+            let extrae = tomar().is_some_and(|e| e.extrae.is_some());
+            if extrae { let u = ws("Se está extrayendo un comprimido.\nEspera a que termine, o detenlo con la equis de abajo a la derecha."); MessageBoxW(Some(h), PCWSTR(u.as_ptr()), w!("Explorador"), MB_ICONINFORMATION); return LRESULT(0); }
+            let _ = DestroyWindow(h);
+        }
         WM_DESTROY => {
             guardar_sesion(h);
             let _ = RevokeDragDrop(h);

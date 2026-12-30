@@ -48,7 +48,7 @@ enum Z {
     Pano, Linea, Tarea(u8), Filtro(u8), Franja,
     Nueva, Renombrar, Eliminar, Cuad, Lista, Dos, Previa, Terminal, Vidrio, Extraer, Equipo, Papelera, Lugar(usize), Unidad(usize),
     Col(Col), Tarjeta(usize), Aceptar, Cancelar, Fondo, Entrada, Tapa,
-    Red, UnidadRed, Llave(usize),
+    Red, UnidadRed, Llave(usize), /** detener la extracción */ NoExtraer,
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Foco { Archivos, Buscar, Dir, Nombre }
@@ -72,13 +72,41 @@ const WM_LATIDO: u32 = WM_USER + 47;
 impl Drop for E { fn drop(&mut self) { self.parar(); } }
 
 /// Lo que hay que hacer sin tener tomado el estado (abre menús o reparte mensajes).
-enum Ef { Ver(Vec<(PathBuf, bool)>, usize), Abrir(PathBuf), Menu(Vec<Entrada>, bool), MenuFondo, Arrastrar(Vec<PathBuf>), Aviso(String), Presentar(Vec<(PathBuf, bool)>, usize), Props(PathBuf), PedirColor, PedirFoto, Cerrar, Papelera, Terminal(PathBuf), Eliminar(Vec<PathBuf>, bool), Pegar(PathBuf), Zip(PathBuf, PathBuf), Extraer(PathBuf), /** identificarse en un sitio de la red */ Conectar(String), /** la ventana de Windows para conectar (o desconectar) una unidad de red */ UnidadRed(bool), MenuRed(Entrada) }
+enum Ef { Ver(Vec<(PathBuf, bool)>, usize), Abrir(PathBuf), Menu(Vec<Entrada>, bool), MenuFondo, Arrastrar(Vec<PathBuf>), Aviso(String), Presentar(Vec<(PathBuf, bool)>, usize), Props(PathBuf), PedirColor, PedirFoto, Cerrar, Papelera, Terminal(PathBuf), Eliminar(Vec<PathBuf>, bool), Pegar(PathBuf), Zip(PathBuf, PathBuf), Extraer(PathBuf), /** identificarse en un sitio de la red */ Conectar(String), /** la ventana de Windows para conectar (o desconectar) una unidad de red */ UnidadRed(bool), MenuRed(Entrada), /** pedir la contraseña de un comprimido para ver su lista */ Clave(PathBuf) }
+
+/// Avisan a la ventana que un hilo de comprimidos dejó algo dicho, o que la extracción avanzó.
+const WM_EXTRAE: u32 = WM_USER + 49;
+/// La extracción que corre en esta ventana.
+struct Extrae { z: PathBuf, a: Arc<crate::comprimidos::Avance> }
+/// Para qué se pide la contraseña: se retoma al tenerla.
+enum Que { Abrir(PathBuf), Extraer, Lista }
+/// Lo que un hilo de comprimidos le cuenta a su ventana.
+enum Comp { Clave(PathBuf, Que, /** la que había no sirvió */ bool), Fin(std::result::Result<PathBuf, crate::comprimidos::Falla>) }
+static COMP: std::sync::Mutex<Vec<(isize, Comp)>> = std::sync::Mutex::new(Vec::new());
+fn avisar_comp(h: isize, c: Comp) { COMP.lock().unwrap().push((h, c)); unsafe { let _ = PostMessageW(Some(HWND(h as *mut _)), WM_EXTRAE, WPARAM(0), LPARAM(0)); } }
+
+/// Una fila del panel izquierdo tomada con el mouse para cambiarla de puesto.
+struct Mueve { z: Z, y0: f32, /** se movió lo bastante: es un arrastre y no un clic */ va: bool, /** el puesto donde quedaría */ a: usize }
+/// `x` cambiada al puesto `a` de la lista.
+fn con_movida<T: Clone + PartialEq>(v: &[T], x: &T, a: usize) -> Vec<T> {
+    let mut o: Vec<T> = v.iter().filter(|q| *q != x).cloned().collect();
+    if o.len() < v.len() { o.insert(a.min(o.len()), x.clone()); }
+    o
+}
+/// El orden guardado de «Lugares»: del 0 al 5 las carpetas de `LUGARES` y el 6 la Papelera. Si no es eso mismo, el de siempre.
+fn orden_lugares(t: Option<String>) -> Vec<u8> {
+    let v: Vec<u8> = t.unwrap_or_default().split(',').filter_map(|x| x.trim().parse().ok()).collect();
+    let mut o = v.clone();
+    o.sort();
+    if o == (0..=6).collect::<Vec<u8>>() { v } else { (0..=6).collect() }
+}
 
 struct E {
     h: HWND, s: f32, w: f32, a: f32, pest: Vec<Pestana>, act: usize, zonas: Vec<(R, Z)>, sobre: Option<Z>, sobre_i: Option<(usize, usize)>, asomo: crate::asoma::Asomo, raton: (f32, f32),
     foco: Foco, dir: Campo, dlg: Option<Dialogo>, asp: Option<Aspecto>, previa: Option<(PathBuf, Option<Vec<String>>)>, unidades: Vec<Unidad>, lugares: Vec<Option<PathBuf>>,
     cuad: bool, col: Col, asc: bool, ocultos: bool, banda: Option<((f32, f32), Vec<bool>)>, baja: Option<(f32, f32, usize, bool)>, soltar: Option<(usize, Option<usize>)>,
-    ef: Vec<Ef>, deshacer: Vec<Vec<(PathBuf, PathBuf)>>, animando: bool, tipeo: (String, u64), nc: Option<Z>,
+    ef: Vec<Ef>, deshacer: Vec<Vec<(PathBuf, PathBuf)>>, animando: bool, tipeo: (String, u64), nc: Option<Z>, extrae: Option<Extrae>,
+    mueve: Option<Mueve>, orden_lug: Vec<u8>, orden_uni: Vec<String>, /** dónde quedaron dibujadas las filas: y de la primera de «Lugares», y de la primera unidad, alto de cada unidad y cuántas se ven */ lat: Cell<(f32, f32, f32, usize)>,
     pilas: bool, modo_pilas: u8, abanico: Option<pilas::Abanico>,
     pano: bool, banda_si: bool, llegada: std::time::Instant, tirar: Option<(f32, f32, bool)>,
     cine: Option<HWND>, puesto: Option<(PathBuf, [i32; 4])>,
@@ -130,11 +158,11 @@ fn interpretar(t: &str) -> Option<Lugar> {
     let o = if o.starts_with("//") { o.replace('/', "\\") } else { o };
     if let Some((_, c)) = crate::vecindad::partes(&o) {
         let o = o.trim_end_matches('\\');
-        return Some(if c.is_empty() { Lugar::Red(o.into()) } else if imagenes::ext(Path::new(o)) == "zip" { Lugar::Zip(o.into(), String::new()) } else { Lugar::Dir(o.into()) });
+        return Some(if c.is_empty() { Lugar::Red(o.into()) } else if crate::comprimidos::es(Path::new(o)) { Lugar::Zip(o.into(), String::new()) } else { Lugar::Dir(o.into()) });
     }
     let p = PathBuf::from(o);
     if !p.is_absolute() { return None; }
-    if p.is_file() { return if imagenes::ext(&p) == "zip" { Some(Lugar::Zip(p, String::new())) } else { p.parent().map(|d| Lugar::Dir(d.into())) }; }
+    if p.is_file() { return if crate::comprimidos::es(&p) { Some(Lugar::Zip(p, String::new())) } else { p.parent().map(|d| Lugar::Dir(d.into())) }; }
     if p.is_dir() { Some(Lugar::Dir(p)) } else { None }
 }
 
@@ -230,7 +258,8 @@ fn crear(v: Vec<Lugar>, act: usize) -> Result<()> {
             h, s, w: 0.0, a: 0.0, pest: v.into_iter().map(|l| Pestana { p: vec![Panel::nuevo(l)], foco: 0 }).collect(), act: act.min(n - 1), zonas: vec![], sobre: None, sobre_i: None, asomo: Default::default(), raton: (-1.0, -1.0),
             foco: Foco::Archivos, dir: Default::default(), dlg: None, asp: None, previa: None, unidades: vec![], lugares: LUGARES.iter().map(|l| conocida(&l.1)).collect(),
             cuad: leer("vista.txt").as_deref() != Some("lista"), pano: leer("vista.txt").as_deref() == Some("pano"), pilas: leer("vista.txt").as_deref() == Some("pilas"), modo_pilas: leer("pilas.txt").and_then(|t| pilas::MODOS.iter().position(|m| m.1 == t)).unwrap_or(0) as u8, abanico: None, banda_si: leer("franja.txt").as_deref() != Some("no"), llegada: std::time::Instant::now(), tirar: None, cine: None, puesto: None, todo: Cell::new(true), mio: Cell::new(false), aparte: false, paredes: vec![], lienzo: None, latido: None, reloj: std::time::Instant::now(), col: Col::Nombre, asc: true, ocultos: false, banda: None, baja: None, soltar: None,
-            ef: vec![], deshacer: vec![], animando: false, tipeo: Default::default(), nc: None,
+            ef: vec![], deshacer: vec![], animando: false, tipeo: Default::default(), nc: None, extrae: None,
+            mueve: None, orden_lug: orden_lugares(leer("lateral.txt")), orden_uni: leer("unidades.txt").map(|t| t.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect()).unwrap_or_default(), lat: Cell::new((0.0, 0.0, 30.0, 0)),
         };
         e.leer_unidades();
         for t in &mut e.pest { for p in &mut t.p { p.cargar(h, false); } }
@@ -316,6 +345,7 @@ fn tipo(e: &Entrada) -> String {
     use crate::vecindad as red;
     match e.red { red::UNIDAD => return "Unidad de red".into(), red::SUELTA => return "Sin conectar".into(), red::UBICACION => return "Acceso de red".into(), red::EQUIPO => return "Equipo de red".into(), red::COMPARTIDA => return "Carpeta de red".into(), _ => {} }
     if e.dir { return "Carpeta".into(); }
+    match crate::comprimidos::clase(Path::new(&e.nombre)) { Some("ISO") => return "Imagen de disco".into(), Some(c) => return format!("Comprimido {c}"), None => {} }
     let x = imagenes::ext(Path::new(&e.nombre));
     if x.is_empty() { "Archivo".into() } else { format!("Archivo {}", x.to_uppercase()) }
 }
@@ -358,6 +388,9 @@ impl E {
             self.unidades.push(Unidad { texto: x.rotulo(), ruta, total, libre, red: x.clase() });
         }
         self.unidades.extend(red::ubicaciones().into_iter().map(|s| Unidad { texto: s.nombre, ruta: s.ruta.into(), total: 0, libre: 0, red: red::UBICACION }));
+        // en el orden que se les dio en el panel; las que no estaban entonces van al final, como vengan
+        let o = &self.orden_uni;
+        self.unidades.sort_by_key(|u| { let r = u.ruta.to_string_lossy(); o.iter().position(|x| x.eq_ignore_ascii_case(&r)).unwrap_or(usize::MAX) });
     }
     fn titular(&self) { let u = ws(&self.p().lugar.nombre()); unsafe { let _ = SetWindowTextW(self.h, PCWSTR(u.as_ptr())); } }
     fn repartir(&mut self) {
@@ -423,7 +456,7 @@ impl E {
             Lugar::Zip(z, d) if e.zip => if e.dir { Lugar::Zip(z.clone(), format!("{d}{}/", e.nombre)) } else { self.ef.push(Ef::Zip(z.clone(), e.ruta)); return; },
             _ if e.red == crate::vecindad::EQUIPO => Lugar::Red(e.ruta.to_string_lossy().into_owned()),
             _ if e.dir => Lugar::Dir(e.ruta),
-            _ if imagenes::ext(&e.ruta) == "zip" => Lugar::Zip(e.ruta, String::new()),
+            _ if crate::comprimidos::es(&e.ruta) => Lugar::Zip(e.ruta, String::new()),
             _ if crate::visor::sirve(&e.ruta) => {
                 // el visor recorre las imágenes y videos en el mismo orden que se ve aquí
                 let v: Vec<_> = self.p().ents.iter().filter(|q| !q.dir && crate::visor::juntos(&e.ruta, &q.ruta)).map(|q| (q.ruta.clone(), q.nube)).collect();
@@ -455,6 +488,37 @@ impl E {
         buscar(h, p.id, p.gen.clone(), raices, &q, 0);
     }
     fn modal(&self) -> bool { self.dlg.is_some() || self.asp.is_some() }
+    /// El mouse se mueve con una fila del panel izquierdo tomada: decide si ya es un arrastre y a qué puesto iría.
+    fn mover_fila(&mut self, y: f32) {
+        let (yl, yu, alto, ver) = self.lat.get();
+        let Some(m) = &mut self.mueve else { return };
+        if !m.va && (y - m.y0).abs() > 6.0 { m.va = true; }
+        if !m.va { return; }
+        m.a = match m.z {
+            Z::Unidad(_) => (((y - alto / 2.0 - yu) / alto).round().max(0.0) as usize).min(ver.saturating_sub(1)),
+            _ => (((y - 14.5 - yl) / 30.0).round().max(0.0) as usize).min(6),
+        };
+        self.pintar();
+    }
+    /// Se soltó la fila: queda en su puesto nuevo y el orden se guarda.
+    fn dejar_fila(&mut self, m: Mueve) {
+        match m.z {
+            Z::Unidad(i) if i < self.unidades.len() => {
+                let u = self.unidades.remove(i);
+                let a = m.a.min(self.unidades.len());
+                self.unidades.insert(a, u);
+                self.orden_uni = self.unidades.iter().map(|u| u.ruta.to_string_lossy().into_owned()).collect();
+                guardar("unidades.txt", &self.orden_uni.join("\n"));
+            }
+            Z::Lugar(_) | Z::Papelera => {
+                let k = if let Z::Lugar(i) = m.z { i as u8 } else { 6 };
+                self.orden_lug = con_movida(&self.orden_lug, &k, m.a);
+                guardar("lateral.txt", &self.orden_lug.iter().map(|k| k.to_string()).collect::<Vec<_>>().join(","));
+            }
+            _ => {}
+        }
+        self.sobre = None;
+    }
     fn personalizar(&mut self, rutas: Vec<PathBuf>) {
         if rutas.is_empty() { return; }
         self.previa = None;
@@ -684,7 +748,12 @@ impl E {
             Z::Equipo => self.ir(Lugar::Equipo),
             Z::Red => self.ir(Lugar::Red(String::new())),
             Z::UnidadRed => self.ef.push(Ef::UnidadRed(true)),
-            Z::Llave(k) => if let Some(r) = self.t().p.get(k).and_then(|p| crate::vecindad::llave_de(&p.lugar)) { self.ef.push(Ef::Conectar(r)) },
+            Z::Llave(k) => match self.t().p.get(k).map(|p| p.lugar.clone()) {
+                Some(Lugar::Zip(z, _)) => self.ef.push(Ef::Clave(z)),
+                Some(l) => if let Some(r) = crate::vecindad::llave_de(&l) { self.ef.push(Ef::Conectar(r)) },
+                None => {}
+            },
+            Z::NoExtraer => if let Some(x) = &self.extrae { x.a.parar.store(true, std::sync::atomic::Ordering::Relaxed); },
             Z::Papelera => self.ef.push(Ef::Papelera),
             Z::Lugar(i) => if let Some(p) = self.lugares[i].clone() { self.ir(Lugar::Dir(p)) },
             Z::Unidad(i) | Z::Tarjeta(i) => if let Some(u) = self.unidades.get(i) { let u = u.ruta.clone(); self.ir(Lugar::Dir(u)) },
@@ -875,15 +944,26 @@ fn ejecutar(h: HWND) {
                 Ef::Aviso(t) => { let u = ws(&t); unsafe { MessageBoxW(Some(h), PCWSTR(u.as_ptr()), w!("Explorador"), MB_ICONINFORMATION); } }
                 Ef::Zip(z, d) => { let hh = h.0 as isize; std::thread::spawn(move || {
                     let h = HWND(hh as *mut _);
-                    match sacar_uno(&z, &d) {
+                    match crate::comprimidos::sacar_uno(&z, &d.to_string_lossy()) {
                         Ok(p) if crate::visor::sirve(&p) => { let _ = std::process::Command::new(yo()).arg(&p).spawn(); }
                         Ok(p) => { unsafe { let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED); } ops::abrir_archivo(h, &p) }
-                        Err(e) => aviso_hilo(&format!("No se pudo abrir desde el comprimido:\n{e}")),
+                        Err(crate::comprimidos::Falla::Clave(mala)) => avisar_comp(hh, Comp::Clave(z, Que::Abrir(d), mala)),
+                        Err(e) => aviso_hilo(&format!("No se pudo abrir desde el comprimido:\n{}", e.texto())),
                     }
                 }); }
                 Ef::Extraer(z) => {
-                    std::thread::spawn(move || match extraer(&z) { Ok(d) => aviso_hilo(&format!("Extraído en:\n{}", d.display())), Err(e) => aviso_hilo(&format!("No se pudo extraer:\n{e}")) });
+                    if e.borrow().extrae.is_some() { let u = ws("Espera a que termine la extracción que está en curso."); unsafe { MessageBoxW(Some(h), PCWSTR(u.as_ptr()), w!("Explorador"), MB_ICONINFORMATION); } continue; }
+                    let a = Arc::new(crate::comprimidos::Avance::default());
+                    { let mut e = e.borrow_mut(); e.extrae = Some(Extrae { z: z.clone(), a: a.clone() }); e.pintar(); }
+                    let hh = h.0 as isize;
+                    std::thread::spawn(move || {
+                        // el avance se avisa cada tanto, no por cada trozo
+                        let mut antes = std::time::Instant::now();
+                        let r = crate::comprimidos::extraer(&z, &a, || if antes.elapsed().as_millis() > 90 { antes = std::time::Instant::now(); unsafe { let _ = PostMessageW(Some(HWND(hh as *mut _)), WM_EXTRAE, WPARAM(0), LPARAM(0)); } });
+                        avisar_comp(hh, match r { Err(crate::comprimidos::Falla::Clave(mala)) => Comp::Clave(z, Que::Extraer, mala), r => Comp::Fin(r) });
+                    });
                 }
+                Ef::Clave(z) => pedir_clave(h, z, Que::Lista, false),
                 Ef::Menu(v, buscando) => {
                     let carpeta = v.len() == 1 && v[0].dir;
                     let mut ex: Vec<&str> = vec![];
@@ -950,6 +1030,54 @@ fn pedir_foto(h: HWND) -> Option<PathBuf> {
         GetOpenFileNameW(&mut d).as_bool().then(|| PathBuf::from(String::from_utf16_lossy(&b[..b.iter().position(|c| *c == 0).unwrap_or(0)])))
     }
 }
+/// Lo que dejaron dicho los hilos de comprimidos para esta ventana; si no hay nada, solo avanzó la extracción.
+fn atender_comp(h: HWND) {
+    let v: Vec<Comp> = { let mut c = COMP.lock().unwrap(); let (m, o): (Vec<_>, Vec<_>) = std::mem::take(&mut *c).into_iter().partition(|x| x.0 == h.0 as isize); *c = o; m.into_iter().map(|x| x.1).collect() };
+    let Some(e) = de(h) else { return };
+    let mut v = v.into_iter();
+    while let Some(c) = v.next() {
+        let Ok(mut e) = e.try_borrow_mut() else {
+            // la ventana está ocupada: lo que falta se atiende en un rato, en el mismo orden
+            let mut q = COMP.lock().unwrap();
+            for (i, x) in std::iter::once(c).chain(v).enumerate() { q.insert(i, (h.0 as isize, x)); }
+            unsafe { SetTimer(Some(h), 9, 120, None); }
+            return;
+        };
+        match c {
+            Comp::Fin(r) => {
+                let z = e.extrae.take().map(|x| x.z);
+                match r {
+                    // quien miraba el comprimido pasa a la carpeta recién hecha; a los demás se les avisa
+                    Ok(d) => if matches!(&e.p().lugar, Lugar::Zip(q, _) if Some(q) == z.as_ref()) { e.ir(Lugar::Dir(d)) } else { e.ef.push(Ef::Aviso(format!("Extraído en:\n{}", d.display()))) },
+                    Err(crate::comprimidos::Falla::Parado) => {}
+                    Err(f) => e.ef.push(Ef::Aviso(format!("No se pudo extraer:\n{}", f.texto()))),
+                }
+            }
+            Comp::Clave(z, que, mala) => { if matches!(que, Que::Extraer) { e.extrae = None; } drop(e); pedir_clave(h, z, que, mala); }
+        }
+    }
+    if let Ok(e) = e.try_borrow() { e.pintar(); }
+    ejecutar(h);
+}
+/// Pide la contraseña de un comprimido y retoma lo que se estaba haciendo. Queda en la memoria mientras Longhorn siga abierto.
+fn pedir_clave(h: HWND, z: PathBuf, que: Que, mala: bool) {
+    let hh = h.0 as isize;
+    let nombre = z.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    crate::entrada::pedir_secreto(if mala { "Esa no era: prueba otra contraseña" } else { "Contraseña del comprimido" }, &nombre, move |t| {
+        if t.is_empty() { return; }
+        crate::comprimidos::poner_clave(&z, t);
+        let h = HWND(hh as *mut _);
+        let Some(e) = de(h) else { return };
+        if let Ok(mut e) = e.try_borrow_mut() {
+            match que {
+                Que::Abrir(d) => e.ef.push(Ef::Zip(z, d)),
+                Que::Extraer => e.ef.push(Ef::Extraer(z)),
+                Que::Lista => { let (hh, o) = (e.h, e.ocultos); for t in &mut e.pest { for p in &mut t.p { if p.llave { p.cargar(hh, o) } } } }
+            }
+        }
+        ejecutar(h);
+    });
+}
 fn aviso_hilo(t: &str) { let u = ws(t); unsafe { MessageBoxW(None, PCWSTR(u.as_ptr()), w!("Explorador"), MB_ICONINFORMATION | MB_SETFOREGROUND); } }
 
 /// Teclas que se atienden antes de convertirlas en letras.
@@ -977,6 +1105,19 @@ mod pruebas_red {
         assert_eq!(interpretar("\\\\no-existe-lh\\"), Some(Lugar::Red("\\\\no-existe-lh".into())));
         assert_eq!(interpretar("//no-existe-lh/fotos/"), Some(Lugar::Dir("\\\\no-existe-lh\\fotos".into())));
         assert_eq!(interpretar("\\\\no-existe-lh\\fotos\\viaje.zip"), Some(Lugar::Zip("\\\\no-existe-lh\\fotos\\viaje.zip".into(), String::new())));
+    }
+    #[test]
+    fn el_panel_izquierdo_cambia_de_orden() {
+        // «Descargas» (2) al primer puesto, la Papelera (6) al medio, y soltar más allá del final deja al último
+        assert_eq!(con_movida(&[0u8, 1, 2, 3, 4, 5, 6], &2, 0), [2, 0, 1, 3, 4, 5, 6]);
+        assert_eq!(con_movida(&[0u8, 1, 2, 3, 4, 5, 6], &6, 3), [0, 1, 2, 6, 3, 4, 5]);
+        assert_eq!(con_movida(&[0u8, 1, 2], &0, 9), [1, 2, 0]);
+        // lo que no está en la lista no la cambia
+        assert_eq!(con_movida(&[0u8, 1, 2], &7, 1), [0, 1, 2]);
+        // el orden guardado solo vale si trae los siete, una vez cada uno
+        assert_eq!(orden_lugares(Some("2,0,1,3,4,5,6".into())), [2, 0, 1, 3, 4, 5, 6]);
+        for malo in ["", "2,0,1", "0,1,2,3,4,5,5", "0,1,2,3,4,5,6,7", "hola"] { assert_eq!(orden_lugares(Some(malo.into())), [0, 1, 2, 3, 4, 5, 6], "{malo}"); }
+        assert_eq!(orden_lugares(None), [0, 1, 2, 3, 4, 5, 6]);
     }
     #[test]
     fn de_una_carpeta_compartida_se_sube_a_su_equipo() {

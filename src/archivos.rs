@@ -1,6 +1,5 @@
 //! Lectura de carpetas, comprimidos y búsqueda. Todo en hilos; la ventana recibe los resultados.
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
 use std::io;
 use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -63,7 +62,7 @@ pub struct Entrada {
     /** en «Red», qué clase de sitio es (las de `vecindad`); 0 en todo lo demás */ pub red: u8,
 }
 
-pub enum Dato { Lista(Vec<Entrada>), Hallados(Vec<Entrada>, bool, usize), Fallo(String), /** no se pudo entrar porque falta identificarse */ Llave(String) }
+pub enum Dato { Lista(Vec<Entrada>), Hallados(Vec<Entrada>, bool, usize), Fallo(String), /** no se pudo entrar porque falta identificarse (en la red) o la contraseña (en un comprimido) */ Llave(String) }
 pub struct Mensaje { pub panel: u32, pub gen: u32, pub dato: Dato }
 pub static BUZON: Mutex<Vec<(isize, Mensaje)>> = Mutex::new(Vec::new());
 
@@ -104,7 +103,13 @@ pub fn cargar(h: isize, panel: u32, gen: Arc<AtomicU32>, l: Lugar, ocultos: bool
                 return enviar(h, Mensaje { panel, gen: g, dato });
             }
             Lugar::Zip(z, d) => {
-                let dato = match listar_zip(z, d) { Ok(v) => Dato::Lista(v), Err(e) => Dato::Fallo(format!("No se pudo abrir el comprimido: {e}")) };
+                use crate::comprimidos::{self, Falla};
+                let dato = match comprimidos::listar(z, d) {
+                    Ok(v) => Dato::Lista(v.into_iter().map(|x| Entrada { min: x.nombre.to_lowercase(), nombre: x.nombre, dir: x.dir, tam: x.tam, fecha: x.fecha, ruta: x.ruta.into(), zip: true, ..Default::default() }).collect()),
+                    // la contraseña se pide con el botón que sale junto al aviso
+                    Err(e @ Falla::Clave(_)) => Dato::Llave(e.texto()),
+                    Err(e) => Dato::Fallo(format!("No se pudo abrir el comprimido: {}", e.texto())),
+                };
                 return enviar(h, Mensaje { panel, gen: g, dato });
             }
             Lugar::Dir(p) => p.clone(),
@@ -150,63 +155,9 @@ pub fn cargar(h: isize, panel: u32, gen: Arc<AtomicU32>, l: Lugar, ocultos: bool
 }
 
 // ---------- comprimidos ----------
-fn listar_zip(z: &Path, dentro: &str) -> io::Result<Vec<Entrada>> {
-    let mut a = zip::ZipArchive::new(io::BufReader::new(std::fs::File::open(z)?)).map_err(io::Error::other)?;
-    let mut m: BTreeMap<String, Entrada> = BTreeMap::new();
-    for i in 0..a.len() {
-        let Ok(f) = a.by_index_raw(i) else { continue };
-        let n = f.name().replace('\\', "/");
-        let Some(resto) = n.strip_prefix(dentro) else { continue };
-        let (nombre, dir) = match resto.find('/') { Some(k) => (&resto[..k], true), None => (resto, false) };
-        if nombre.is_empty() || nombre == ".." { continue; }
-        let fecha = f.last_modified().map(|t| fecha_dos(t.year() as i64, t.month() as i64, t.day() as i64, t.hour() as i64, t.minute() as i64)).unwrap_or(0);
-        m.entry(nombre.into()).or_insert_with(|| Entrada { nombre: nombre.into(), min: nombre.to_lowercase(), dir, tam: if dir { 0 } else { f.size() }, fecha, ruta: PathBuf::from(&n), zip: true, ..Default::default() });
-    }
-    Ok(m.into_values().collect())
-}
-fn fecha_dos(y: i64, m: i64, d: i64, h: i64, mi: i64) -> u64 {
-    // la hora del ZIP es local: se guarda con una marca para no convertirla de nuevo
-    let (y2, m2) = if m > 2 { (y, m - 3) } else { (y - 1, m + 9) };
-    let dias = 365 * y2 + y2 / 4 - y2 / 100 + y2 / 400 + (153 * m2 + 2) / 5 + d - 1 - 584_694;
-    ((dias * 86400 + h * 3600 + mi * 60) as u64 * 10_000_000) | LOCAL
-}
+/// Marca de una fecha que ya viene en hora local: no se convierte de nuevo.
 pub const LOCAL: u64 = 1 << 62;
 
-/// El aviso de «archivo descargado de Internet» debe pasar también a lo extraído.
-fn heredar_marca(z: &Path, destino: &Path) {
-    let ads = |p: &Path| { let mut s = p.as_os_str().to_owned(); s.push(":Zone.Identifier"); PathBuf::from(s) };
-    if let Ok(b) = std::fs::read(ads(z)) { let _ = std::fs::write(ads(destino), b); }
-}
-pub fn sacar_uno(z: &Path, dentro: &Path) -> io::Result<PathBuf> {
-    let mut a = zip::ZipArchive::new(io::BufReader::new(std::fs::File::open(z)?)).map_err(io::Error::other)?;
-    let n = dentro.to_string_lossy().replace('\\', "/");
-    let i = (0..a.len()).find(|i| a.name_for_index(*i).is_some_and(|x| x.replace('\\', "/") == n)).ok_or(io::ErrorKind::NotFound)?;
-    let mut f = a.by_index(i).map_err(io::Error::other)?;
-    let nombre = f.enclosed_name().and_then(|p| p.file_name().map(PathBuf::from)).ok_or(io::ErrorKind::InvalidData)?;
-    let d = std::env::temp_dir().join("LonghornZip").join(format!("{:x}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos()));
-    std::fs::create_dir_all(&d)?;
-    let o = d.join(nombre);
-    io::copy(&mut f, &mut std::fs::File::create(&o)?)?;
-    heredar_marca(z, &o);
-    Ok(o)
-}
-/// Extrae todo en una carpeta nueva junto al comprimido. Devuelve la carpeta creada.
-pub fn extraer(z: &Path) -> io::Result<PathBuf> {
-    let mut a = zip::ZipArchive::new(io::BufReader::new(std::fs::File::open(z)?)).map_err(io::Error::other)?;
-    let d = libre(&z.with_extension(""), true);
-    std::fs::create_dir(&d)?;
-    for i in 0..a.len() {
-        let mut f = a.by_index(i).map_err(io::Error::other)?;
-        // enclosed_name rechaza rutas que intenten salir de la carpeta
-        let Some(n) = f.enclosed_name() else { continue };
-        let o = d.join(n);
-        if f.is_dir() { std::fs::create_dir_all(&o)?; continue; }
-        if let Some(p) = o.parent() { std::fs::create_dir_all(p)?; }
-        io::copy(&mut f, &mut std::fs::OpenOptions::new().write(true).create_new(true).open(&o)?)?;
-        heredar_marca(z, &o);
-    }
-    Ok(d)
-}
 /// Primer nombre sin usar: «x», «x (2)», «x (3)»…
 pub fn libre(p: &Path, dir: bool) -> PathBuf {
     if p.symlink_metadata().is_err() { return p.into(); }

@@ -300,7 +300,7 @@ impl E {
     }
     /// Dice qué carpeta o .zip tiene el mouse encima, para que se abra. Devuelve si hay que echar a andar el reloj.
     fn asomar(&mut self) -> bool {
-        let p = self.sobre.and_then(|i| self.items.get(i)).filter(|q| !q.esp && (q.dir || imagenes::ext(&q.ruta) == "zip")).map(|q| q.ruta.clone());
+        let p = self.sobre.and_then(|i| self.items.get(i)).filter(|q| !q.esp && (q.dir || crate::comprimidos::es(&q.ruta))).map(|q| q.ruta.clone());
         self.asomo.sobre(p.as_deref())
     }
     fn icono(&self, g: &G, q: &Item, a: R, elegido: bool, sobre: bool, meta: bool) {
@@ -312,7 +312,7 @@ impl E {
         } else if sobre { g.redondo(c, 9.0, 0x44FFFFFF, 0x186CC6FF); g.borde(c, 9.0, 0x66CBEBFF); }
         let i = r(a.x + (a.w - 50.0) / 2.0, a.y + 7.0, 50.0, 50.0);
         if q.dir { carpeta_viva(g, &q.ruta, r(i.x - 2.0, i.y + 1.0, 54.0, 48.0), self.h, self.asomo.valor(&q.ruta)); }
-        else if !q.esp && imagenes::ext(&q.ruta) == "zip" { zip_vivo(g, Some(&q.ruta), r(i.x - 2.0, i.y + 1.0, 54.0, 48.0), self.h, self.asomo.valor(&q.ruta)); }
+        else if let Some(c) = crate::comprimidos::clase(&q.ruta).filter(|_| !q.esp) { let a = r(i.x - 2.0, i.y + 1.0, 54.0, 48.0); zip_vivo(g, Some(&q.ruta), a, self.h, self.asomo.valor(&q.ruta)); crate::explorador::vista::etiqueta(g, a, c); }
         else {
             let px = (48.0 * g.s).round() as i32;
             let k = if q.esp { format!("esp:{px}:{}", q.ruta.display()) } else { format!("m:d{px}:{}", q.ruta.display()) };
@@ -484,7 +484,8 @@ fn abrir_item(h: HWND, q: &Item) {
     if q.esp {
         if s.eq_ignore_ascii_case(EQUIPO) { explorador::abrir_equipo(); } else { abrir("explorer.exe", &if s.eq_ignore_ascii_case(PAPELERA) { "shell:RecycleBinFolder".into() } else { format!("shell:{s}") }); }
     }
-    else if q.dir { explorador::abrir_ventana(Some(&s)); }
+    // un comprimido se abre como carpeta en el Explorador
+    else if q.dir || crate::comprimidos::es(&q.ruta) { explorador::abrir_ventana(Some(&s)); }
     else if crate::visor::sirve(&q.ruta) {
         let v: Vec<_> = con(|e| e.items.iter().filter(|x| !x.dir && !x.esp && crate::visor::juntos(&q.ruta, &x.ruta)).map(|x| (x.ruta.clone(), false)).collect()).unwrap_or_default();
         let i = v.iter().position(|x: &(PathBuf, bool)| x.0 == q.ruta).unwrap_or(0);

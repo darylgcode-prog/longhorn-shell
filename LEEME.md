@@ -220,7 +220,20 @@ Clic derecho en la barra > «Efecto al cambiar el fondo…», o el botón «Efec
 | Ctrl+H | Mostrar archivos ocultos |
 | Supr, Shift+Supr | Papelera, borrar para siempre |
 
-Los .zip se abren como carpetas (solo lectura; «Extraer todo» los descomprime al lado). El botón «Vidrio» cambia la transparencia.
+El botón «Vidrio» cambia la transparencia.
+
+### Comprimidos
+
+- **Se abren como carpetas:** .zip, .7z, .rar, .tar (y .tar.gz, .tgz, .tar.xz, .tar.bz2, .tar.zst), .iso y los de un solo archivo (.gz, .xz, .bz2, .zst). También los cómics .cbz, .cbr, .cb7 y .cbt, y los partidos en trozos, por el primero (.7z.001). Por dentro son de solo lectura: se entra a sus carpetas y cualquier archivo se abre con doble clic.
+- **El dibujo** es la carpeta con cierre de Longhorn, con una marquita que dice qué es (7Z, RAR, TAR, ISO…). Al dejarles el mouse encima corren el cierre; los .zip, .7z y .rar además asoman lo que guardan.
+- **«Extraer todo»** los descomprime en una carpeta nueva al lado, con su nombre, sin pisar nada de lo que ya existe. Abajo a la derecha se ve cuánto lleva, con una equis para detenerlo (no deja nada a medias). Al terminar, la ventana pasa a la carpeta nueva.
+- **Con contraseña** aparece el botón «Escribir la contraseña…». Longhorn la recuerda mientras siga abierto y no la guarda en ningún archivo.
+- **En el escritorio** también se abren con doble clic, en el Explorador.
+- Todavía no se pueden crear comprimidos ni cambiar lo que tienen dentro.
+
+### Panel izquierdo
+
+Las filas de «Lugares» (también la Papelera) y las de «Unidades» se cambian de puesto arrastrándolas con el mouse. El orden queda guardado, y las unidades de «Este equipo» lo siguen.
 
 ### Red
 
@@ -281,6 +294,12 @@ Se reproducen en el visor y también en la vista previa (Espacio), con los códe
 
 Con Rust y las herramientas de C++ de Visual Studio: `cargo build --release`
 
+La primera vez descarga el código de rustyfiles (unos 180 MB) para tomar de ahí la pieza de comprimidos.
+
 ## Créditos
 
-La bandeja y parte del escritorio están adaptadas de [Norbanner](https://github.com/NobodyNot543/Norbanner), licencia MIT. El texto de la licencia está en `CREDITOS.md`.
+La bandeja y parte del escritorio están adaptadas de [Norbanner](https://github.com/NobodyNot543/Norbanner), licencia MIT.
+
+Los comprimidos se leen y se extraen con `rf-archive`, la pieza de comprimidos de [rustyfiles](https://github.com/gelenmedya/rustyfiles), de Özer Güzel, licencia MIT. Los avisos en español de esa pieza vienen de las traducciones de rustyfiles.
+
+Los textos de las licencias están en `CREDITOS.md`.

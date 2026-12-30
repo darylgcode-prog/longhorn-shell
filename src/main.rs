@@ -29,6 +29,7 @@ mod campo;
 mod clima;
 mod asoma;
 mod vecindad;
+mod comprimidos;
 mod compas;
 mod config;
 mod cuidado;
@@ -231,6 +232,7 @@ fn main() {
             (Some("--buscar-datos"), _) => { buscador::volcar(); return; }
             (Some("--musica-datos"), _) => { musica::volcar(); return; }
             (Some("--wmz"), Some(r)) => { wmz::volcar(r, a.get(2).map(String::as_str)); return; }
+            (Some("--comprimido"), Some(r)) => { comprimidos::volcar(r); return; }
             (Some("--panel"), _) => { panel::probar(); return bucle(); }
             (Some("--icono"), _) => { imagenes::volcar(&a[1], a.get(2).and_then(|n| n.parse().ok()).unwrap_or(28), a.get(3).map(String::as_str)); return; }
             (Some("--antivirus"), _) => { instalar::indicaciones(); return bucle(); }
