@@ -44,7 +44,7 @@ pub fn cerrar_ventana(v: HWND) { crate::sonidos::tocar(crate::sonidos::S::Cerrar
 fn menu_widgets() { if !crate::escritorio::activo() { crate::escritorio::elegir(true); } crate::adornos::menu(hwnd()); }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Z { Inicio, Explorador, Ventana(isize), Ancla(usize), Rapidos, Reloj, Escritorio, Icono(isize, u32), Mas }
+enum Z { Inicio, Explorador, Ventana(isize), Ancla(usize), Rapidos, Reloj, Escritorio, Icono(isize, u32), Mas, /** la canción que suena */ Musica }
 
 struct V { h: HWND, t: String, i: Option<std::rc::Rc<Pix>>, q: ancla::Quien }
 /// Un botón de la barra: un anclado cerrado, o una ventana abierta.
@@ -59,6 +59,8 @@ struct E {
     /// botón apretado, dónde, y si ya se está moviendo
     baja: Cell<Option<(Z, f32, bool)>>, soltando: Cell<bool>,
     raton: Cell<(f32, f32)>, destellos: RefCell<Vec<(Z, std::time::Instant)>>, listo: Cell<bool>, fondo: RefCell<Guardado>,
+    /// huella de la música que se dibujó: al cambiar de canción, pausar o seguir, se dibuja de nuevo
+    musica: Cell<u64>,
 }
 thread_local! { static ES: E = E::default(); }
 
@@ -229,6 +231,8 @@ thread_local! {
     /// cuándo se dibujó el cuadro anterior, y si quedó algo moviéndose
     static CUADRO: Cell<Option<std::time::Instant>> = const { Cell::new(None) };
     static DESLIZA: Cell<bool> = const { Cell::new(false) };
+    /// la música de la barra se está moviendo
+    static BAILA: Cell<bool> = const { Cell::new(false) };
     /// del botón que se lleva: por dónde va el mouse y a qué distancia de su borde izquierdo se lo agarró
     static LLEVA: Cell<(f32, f32)> = const { Cell::new((0.0, 0.0)) };
     /// el orden de los grupos de la barra: los anclados (clave con el bit alto) y las ventanas sin anclar
@@ -295,8 +299,9 @@ fn refrescar() {
     crate::windows11::repasar(&hs);
     let act = unsafe { GetForegroundWindow() };
     let mut nuevas = vec![];
-    let cambio = ES.with(|e| {
+    let (cambio, estaban) = ES.with(|e| {
         let mut l = e.lista.borrow_mut();
+        let estaban: Vec<HWND> = l.iter().map(|v| v.h).collect();
         // se conserva el orden en que fueron apareciendo
         let mut n: Vec<HWND> = l.iter().map(|v| v.h).filter(|h| hs.contains(h)).collect();
         for h in hs.iter().rev() { if !n.contains(h) { n.push(*h); } }
@@ -317,7 +322,9 @@ fn refrescar() {
         for h in &hs { if !t.contains(&(h.0 as isize)) { t.push(h.0 as isize); nuevas.push(*h); } }
         let m = unsafe { GetLocalTime().wMinute };
         c |= e.minuto.replace(m) != m;
-        c
+        let k = if !crate::compas::puesto() { 0 } else { crate::medios::musica().map_or(1, |m| { use std::hash::{Hash, Hasher}; let mut s = std::collections::hash_map::DefaultHasher::new(); (&m.titulo, &m.artista, m.sonando, m.tapa.is_some()).hash(&mut s); s.finish() | 2 }) };
+        c |= e.musica.replace(k) != k;
+        (c, estaban)
     });
     let listo = ES.with(|e| e.listo.replace(true));
     // los cuadros de diálogo no salen en la barra, pero también llevan título
@@ -326,7 +333,8 @@ fn refrescar() {
         if ajena { tema_ventana(act, true); if esquinas_ajenas() != 0 { esquinar(act, true); } }
     }
     let esq = esquinas_ajenas() != 0;
-    for h in nuevas { if quiere_titulos() && con_titulo(h) { tema_ventana(h, true); } if esq && con_titulo(h) { esquinar(h, true); } if listo { destellar(Z::Ventana(h.0 as isize)); } }
+    // al cambiar los colores (con cada canción, si siguen a la música) las ventanas se tiñen de nuevo, pero solo las recién abiertas destellan
+    for h in nuevas { if quiere_titulos() && con_titulo(h) { tema_ventana(h, true); } if esq && con_titulo(h) { esquinar(h, true); } if listo && !estaban.contains(&h) { destellar(Z::Ventana(h.0 as isize)); } }
     if cambio { repintar(); }
     crate::barra2::pulso(cambio);
 }
@@ -343,7 +351,8 @@ fn dibujar(e: &E, g: &G, w: f32, h: f32) {
 
     let ex = r(102.0, 4.0, 28.0, h - 8.0);
     if sobre == Some(Z::Explorador) { g.redondo(ex, 4.0, 0x80FFFFFF, 0x20FFFFFF); }
-    carpeta_icono(g, ex.x + 5.0, ex.y + 6.0, 18.0);
+    // siempre ámbar: del color del tema se perdería sobre la barra
+    carpeta_chica(g, ex.x + 5.0, ex.y + 6.0, 18.0, None);
     z.push((ex, Z::Explorador));
     g.rect(r(136.0, 7.0, 1.0, h - 14.0), 0x60000000);
     g.rect(r(137.0, 7.0, 1.0, h - 14.0), 0x40FFFFFF);
@@ -354,7 +363,7 @@ fn dibujar(e: &E, g: &G, w: f32, h: f32) {
         let bat = unsafe { GetSystemPowerStatus(&mut p).is_ok() } && p.BatteryFlag & 128 == 0 && p.BatteryLifePercent <= 100;
         let n = e.bandeja.borrow().len();
         let ver = if e.abierta.get() { n } else { n.min(3) }.min(((w * 0.45) / 24.0) as usize);
-        let x = w - 72.0 - if bat { 84.0 } else { 46.0 } - 8.0 - ver as f32 * 24.0 - if n > 3 { 20.0 } else { 0.0 };
+        let x = w - 72.0 - if bat { 84.0 } else { 46.0 } - 8.0 - ver as f32 * 24.0 - if n > 3 { 20.0 } else { 0.0 } - if crate::compas::puesto() && crate::medios::musica().is_some() { crate::compas::FICHA } else { 0.0 };
         crate::diseno::bandeja(g, r(x, 0.0, w - x, h));
     }
     // extremo derecho
@@ -401,6 +410,16 @@ fn dibujar(e: &E, g: &G, w: f32, h: f32) {
         g.linea(mx + d, my, mx - d, my + 4.0, 0xFFFFFFFF, 1.6);
         z.push((a, Z::Mas));
     }
+    // la canción que suena: su carátula con un resplandor que late y unas barritas que bailan; un clic la pausa
+    let mut baila = false;
+    if crate::compas::puesto() { if let Some(m) = crate::medios::musica() {
+        tx -= crate::compas::FICHA;
+        let a = r(tx, 5.0, crate::compas::FICHA - 3.0, h - 9.0);
+        crate::compas::ficha(g, a, &m, &crate::compas::pulso(), sobre == Some(Z::Musica));
+        z.push((a, Z::Musica));
+        baila = crate::compas::sigue();
+    } }
+    if baila != BAILA.replace(baila) { unsafe { if baila { SetTimer(Some(e.hwnd.get()), 5, 66, None); } else { let _ = KillTimer(Some(e.hwnd.get()), 5); } } }
     let rap = r(tx - 4.0, rap.y, rap.w, rap.h);
 
     // ventanas
@@ -416,14 +435,22 @@ fn dibujar(e: &E, g: &G, w: f32, h: f32) {
     let llevada = e.baja.get().filter(|b| b.2).map(|b| b.0);
     let mut bx = 142.0;
     if e.soltando.get() { g.redondo(r(140.0, 3.0, libre, h - 5.0), 8.0, 0x50FFFFFF, 0x306CC6FF); g.borde(r(140.0, 3.0, libre, h - 5.0), 8.0, 0xC0B5E6FF); }
+    // hace cuánto se pulsó un botón o apareció una ventana, mientras dure su destello
+    let hace = |id: Z| if efectos::mueve() { e.destellos.borrow().iter().rev().find(|x| x.0 == id).map(|x| x.1.elapsed().as_secs_f32()) } else { None };
     let pinta = |b: B, a: R, vivo: bool| match b {
         B::Ancla(i) => {
             if vivo { g.redondo(a, 8.0, 0xA0FFFFFF, 0x50A9D6F2); g.borde(a, 8.0, 0x90CBEBFF); }
             let t = 22.0f32.min(a.w - 2.0);
-            let q = r(a.x + (a.w - t) / 2.0, a.y + (a.h - t) / 2.0, t, t);
+            // recién pulsado da dos saltitos, como diciendo «ya voy»
+            let dy = hace(Z::Ancla(i)).map_or(0.0, |s| { let v = (s / 0.7).min(1.0); -6.0 * (v * std::f32::consts::TAU).sin().abs() * (1.0 - v) });
+            let q = r(a.x + (a.w - t) / 2.0, a.y + (a.h - t) / 2.0 + dy, t, t);
             match ancla::imagen(e.hwnd.get(), &an[i], (22.0 * g.s).round() as i32) { Some(p) => { g.encajar(&p, q); } None => g.redondo(q.meter(4.0), 4.0, 0x50CBEBFF, 0x302E8FD0) }
         }
-        B::Ventana(k) => boton_ventana(g, a, l[k].h == e.activa.get(), vivo, l[k].i.as_deref(), &l[k].t),
+        B::Ventana(k) => {
+            // una ventana recién abierta entra creciendo desde su centro
+            let a = match hace(Z::Ventana(l[k].h.0 as isize)) { Some(s) if s < 0.26 => { let v = 1.0 - (1.0 - s / 0.26).powi(3); let an = a.w * (0.55 + 0.45 * v); r(a.x + (a.w - an) / 2.0, a.y + (1.0 - v) * 4.0, an, a.h) } _ => a };
+            boton_ventana(g, a, l[k].h == e.activa.get(), vivo, l[k].i.as_deref(), &l[k].t)
+        }
     };
     // Cada botón se desliza hacia su lugar en vez de saltar. El que se lleva con el mouse lo sigue y va encima de
     // los demás; su lugar queda vacío, y es donde cae al soltarlo. Las zonas de clic son siempre los lugares.
@@ -536,11 +563,24 @@ fn menu_ancla(i: usize) {
     match menu(&o) { 1 => ancla::abrir_ancla(i), 2 => ancla::sacar(i), n if n >= TAREA => if let Some(t) = tareas.get(n - TAREA) { crate::tareas::abrir(t) }, _ => {} }
 }
 
-pub fn carpeta_icono(g: &G, x: f32, y: f32, d: f32) {
+/// La carpeta chica de las listas: del color del tema si así se pidió.
+pub fn carpeta_icono(g: &G, x: f32, y: f32, d: f32) { carpeta_chica(g, x, y, d, crate::asoma::tinte()) }
+/// `color` None es el ámbar de siempre.
+pub fn carpeta_chica(g: &G, x: f32, y: f32, d: f32, color: Option<u32>) {
     let k = d / 18.0;
-    g.redondo(r(x, y, 8.0 * k, 5.0 * k), 1.5 * k, 0xFFE7C25C, 0xFFD9AC3C);
-    g.redondo(r(x, y + 2.0 * k, 18.0 * k, 13.0 * k), 1.5 * k, 0xFFE3BA50, 0xFFC8962B);
-    g.redondo(r(x, y + 4.5 * k, 18.0 * k, 10.5 * k), 1.5 * k, 0xFFFFF0B0, 0xFFEFC75A);
+    let dibuja = |v: [u32; 6]| {
+        g.redondo(r(x, y, 8.0 * k, 5.0 * k), 1.5 * k, v[0], v[1]);
+        g.redondo(r(x, y + 2.0 * k, 18.0 * k, 13.0 * k), 1.5 * k, v[2], v[3]);
+        g.redondo(r(x, y + 4.5 * k, 18.0 * k, 10.5 * k), 1.5 * k, v[4], v[5]);
+    };
+    match color {
+        None => dibuja([0xFFE7C25C, 0xFFD9AC3C, 0xFFE3BA50, 0xFFC8962B, 0xFFFFF0B0, 0xFFEFC75A]),
+        Some(c) => {
+            let t = |m: f32| 0xFF000000 | if m >= 0.0 { crate::estilo::mezcla(c, 0xFFFFFF, m) } else { crate::estilo::mezcla(c, 0x101820, -m) };
+            // el color ya viene del tema: no se traduce otra vez
+            crate::tema::crudo(|| dibuja([t(0.18), t(-0.04), t(0.08), t(-0.22), t(0.66), t(0.16)]));
+        }
+    }
 }
 
 pub fn activar(h: HWND, cerrar_si_activa: bool) {
@@ -667,7 +707,7 @@ unsafe extern "system" fn wp(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
         WM_TIMER => match w.0 {
             3 => { let queda = ES.with(|e| { let mut d = e.destellos.borrow_mut(); d.retain(|x| x.1.elapsed().as_millis() < 700); !d.is_empty() }); if !queda { let _ = KillTimer(Some(h), 3); } repintar(); }
-            4 => repintar(),
+            4 | 5 => repintar(),
             n @ (20 | 21) => crate::mira::reloj(n),
             40 => { let _ = KillTimer(Some(h), 40); if vigilar_juego() { ACOMODAR.set(true); } else { acomodar(); } }
             _ => if !vigilar_juego() { mantener_oculta(); refrescar(); if !crate::paseo::a_la_vista() { crate::aviso::pulso(); } }
@@ -725,6 +765,7 @@ unsafe extern "system" fn wp(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                 pista(match z {
                     Some(Z::Ancla(i)) => ES.with(|e| { let t = ancla::todas().get(i).map(|a| a.nombre.clone()); let x = e.zonas.borrow().iter().find(|q| Some(q.1) == z).map(|q| q.0.x + q.0.w / 2.0); t.zip(x) }),
                     Some(Z::Icono(a, b)) => ES.with(|e| { let t = e.bandeja.borrow().iter().find(|i| i.clave == (a, b)).map(|i| i.texto.clone()); let x = e.zonas.borrow().iter().find(|q| Some(q.1) == z).map(|q| q.0.x + q.0.w / 2.0); t.zip(x) }),
+                    Some(Z::Musica) => ES.with(|e| { let t = crate::medios::musica().map(|m| { let t: String = if m.artista.is_empty() { m.titulo.clone() } else { format!("{} — {}", m.titulo, m.artista) }.chars().take(70).collect(); format!("{t}  ·  clic: {}", if m.sonando { "pausar" } else { "seguir" }) }); let x = e.zonas.borrow().iter().find(|q| Some(q.1) == z).map(|q| q.0.x + q.0.w / 2.0); t.zip(x) }),
                     _ => None,
                 });
             }
@@ -741,6 +782,7 @@ unsafe extern "system" fn wp(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             // se responde al soltar: antes puede ser un arrastre para cambiar el orden
             Some(q @ (Z::Ventana(_) | Z::Ancla(_))) => { crate::mira::cerrar(); let x = raton(l, ES.with(|e| e.s.get())).0; SetCapture(h); MOVIO.set(false); LLEVA.set((x, ES.with(|e| e.zonas.borrow().iter().find(|y| y.1 == q).map_or(0.0, |y| x - y.0.x)))); ES.with(|e| e.baja.set(Some((q, x, false)))); }
             Some(Z::Rapidos) => crate::panel::alternar(false),
+            Some(Z::Musica) => { pista(None); crate::medios::mandar(crate::medios::Orden::Pausa); repintar(); }
             Some(Z::Reloj) => teclas(&[VK_LWIN, VK_N]),
             Some(Z::Escritorio) => despejar(),
             Some(Z::Icono(a, b)) => { pista(None); bandeja::clic((a, b), bandeja::Clic::Uno); }

@@ -34,6 +34,8 @@ thread_local! {
     static COPIAS: RefCell<Vec<Copia>> = RefCell::default();
     static DESP: Cell<f32> = const { Cell::new(0.0) };
     static CERRADO: Cell<u64> = const { Cell::new(0) };
+    /// cada cuántos milisegundos se redibuja: seguido mientras suena música, y si no dos veces por segundo
+    static RITMO: Cell<u32> = const { Cell::new(500) };
 }
 
 pub fn crear() -> Result<()> {
@@ -69,6 +71,7 @@ pub fn alternar(portapapeles: bool) {
         CAMBIO.set(CAMBIO.get() + 1);
         let _ = SetForegroundWindow(h);
         SetTimer(Some(h), 1, 500, None);
+        RITMO.set(500);
         let _ = InvalidateRect(Some(h), None, false);
     }
 }
@@ -204,11 +207,15 @@ fn contenido(g: &G, w: f32, h: f32) {
     g.borde(a, 12.0, 0x50CBEBFF);
     match medios::musica() {
         Some(m) => {
+            // con la música en movimiento: el disco asoma tras la carátula y bajo el artista va la onda del avance
+            let (viva, p) = (crate::compas::puesto(), crate::compas::pulso());
             let q = r(a.x + 10.0, a.y + 10.0, 76.0, 76.0);
-            match &m.tapa { Some(p) => { g.encajar(p, q); } None => nota(g, q) }
-            g.texto_v(&m.titulo, r(a.x + 98.0, a.y + 10.0, a.w - 108.0, 20.0), 13.5, 0xFFFFFFFF, true, Al::Izq);
-            g.texto_v(&m.artista, r(a.x + 98.0, a.y + 30.0, a.w - 108.0, 18.0), 12.0, 0xFFC9E6F8, false, Al::Izq);
-            botones_musica(g, a.x + 98.0 + (a.w - 108.0) / 2.0, a.y + 70.0, m.sonando, |o| sobre == Some(Z::Musica(o)), |q, o| z.push((q, Z::Musica(o))));
+            let tx = (a.x + 98.0).max(crate::compas::caratula(g, &m, q, &p, false) + 9.0);
+            let an = a.x + a.w - 10.0 - tx;
+            g.texto_v(&m.titulo, r(tx, a.y + 10.0, an, 20.0), 13.5, 0xFFFFFFFF, true, Al::Izq);
+            g.texto_v(&m.artista, r(tx, a.y + 30.0, an, 18.0), 12.0, 0xFFC9E6F8, false, Al::Izq);
+            if viva { crate::compas::onda(g, r(tx + 1.0, a.y + 48.0, an - 4.0, 10.0), (m.dura > 0.0).then(|| m.ahora() / m.dura), &p); }
+            botones_musica(g, tx + an / 2.0, a.y + if viva { 74.0 } else { 70.0 }, m.sonando, |o| sobre == Some(Z::Musica(o)), |q, o| z.push((q, Z::Musica(o))));
         }
         None => g.texto_v("No hay música sonando", a, 12.5, 0xFFA9CBE2, false, Al::Cen),
     }
@@ -346,7 +353,14 @@ unsafe extern "system" fn wp(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
         WM_PAINT => pintar(h, escala(), dibujar),
         WM_ERASEBKGND => return LRESULT(1),
         WM_CLIPBOARDUPDATE => { anotar(); if abierto() { rep(); } }
-        WM_TIMER => { if TIRA.get().is_none() { VOL.set(medios::volumen()); } rep(); }
+        WM_TIMER => {
+            // con música sonando se redibuja seguido, para que la onda y el disco se muevan; el volumen se lee igual que antes
+            let rapido = abierto() && crate::compas::sigue();
+            let cada = if rapido { 50 } else { 500 };
+            if RITMO.replace(cada) != cada { SetTimer(Some(h), 1, cada, None); }
+            if TIRA.get().is_none() && (!rapido || GetTickCount64() % 500 < 50) { VOL.set(medios::volumen()); }
+            rep();
+        }
         WM_ACTIVATE => if w.0 & 0xFFFF == 0 && abierto() { CERRADO.set(GetTickCount64()); cerrar(); },
         WM_LBUTTONDOWN => if let Some(q @ (Z::Volumen | Z::Brillo)) = zona() { TIRA.set(Some(q)); SetCapture(h); tirar(q); rep(); },
         WM_MOUSEMOVE => match TIRA.get() { Some(q) => { tirar(q); rep(); } None => { let z = zona(); let p = raton(l, escala()); let m = RATON.replace(p) != p && crate::efectos::on(crate::efectos::K::Reflejos); if SOBRE.replace(z) != z { seguir_raton(h); rep(); } else if m { seguir_raton(h); let _ = InvalidateRect(Some(h), None, false); } } },
@@ -369,6 +383,9 @@ pub fn probar() {
     unsafe {
         let _ = crear();
         let h = H.get();
+        // con una canción inventada (LH_MUSICA_FALSA) se ven también el disco, la onda y los colores de la carátula
+        medios::iniciar();
+        crate::tema::sigue_la_musica();
         VOL.set(medios::volumen());
         medios::poner_brillo(None);
         let s = escala();

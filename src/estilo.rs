@@ -202,14 +202,17 @@ fn crear_icono(e: &Estilo) -> Option<PathBuf> {
 }
 
 // ---------- dibujo ----------
-fn mezcla(a: u32, b: u32, t: f32) -> u32 { let m = |s: u32| { let (x, y) = ((a >> s & 255) as f32, (b >> s & 255) as f32); ((x + (y - x) * t) as u32) << s }; m(16) | m(8) | m(0) }
+pub(crate) fn mezcla(a: u32, b: u32, t: f32) -> u32 { let m = |s: u32| { let (x, y) = ((a >> s & 255) as f32, (b >> s & 255) as f32); ((x + (y - x) * t) as u32) << s }; m(16) | m(8) | m(0) }
 /// Las fotos llegan de a poco; mientras tanto se dibuja sin ellas.
-pub fn pintar_carpeta(g: &G, a: R, e: &Estilo, h: HWND) {
+pub fn pintar_carpeta(g: &G, a: R, e: &Estilo, h: HWND) { pintar_abierta(g, a, e, h, 0.0, &|_| {}) }
+/// Lo mismo con la tapa abierta `ab` (0 cerrada, 1 del todo); `dentro` dibuja lo que asoma entre el lomo y la tapa.
+pub fn pintar_abierta(g: &G, a: R, e: &Estilo, h: HWND, ab: f32, dentro: &dyn Fn(&G)) {
     let px = ((a.w.min(a.h) * g.s * 0.9 / 32.0).ceil() * 32.0) as i32;
     let fotos: Vec<Arc<Pix>> = if a.w.min(a.h) < 30.0 { vec![] } else { e.fotos.iter().filter_map(|f| imagenes::pedir(h, format!("m:f{px}:{}", f.display()), f.clone(), px, Tipo::Miniatura)).collect() };
-    dibujar(g, a, e, &fotos);
+    dibujar_abierta(g, a, e, &fotos, ab, dentro);
 }
-pub fn dibujar(g: &G, a: R, e: &Estilo, fotos: &[Arc<Pix>]) {
+pub fn dibujar(g: &G, a: R, e: &Estilo, fotos: &[Arc<Pix>]) { dibujar_abierta(g, a, e, fotos, 0.0, &|_| {}) }
+pub fn dibujar_abierta(g: &G, a: R, e: &Estilo, fotos: &[Arc<Pix>], ab: f32, dentro: &dyn Fn(&G)) {
     // el color lo eligió la persona: el tema de la ventana no lo cambia
     tema::crudo(|| {
         let d = a.w.min(a.h);
@@ -220,6 +223,8 @@ pub fn dibujar(g: &G, a: R, e: &Estilo, fotos: &[Arc<Pix>]) {
         let (blanco, negro) = (0xFFFFFF, 0x101820);
         let t = |al: u32, m: f32| al << 24 | if m >= 0.0 { mezcla(c, blanco, m) } else { mezcla(c, negro, -m) };
         let grande = d > 30.0;
+        // al abrirse, la tapa baja
+        let baja = if grande { 7.0 * ab } else { 0.0 };
         // frente de la carpeta, donde van fotos y emblema
         let frente = match e.forma {
             1 => {
@@ -228,7 +233,8 @@ pub fn dibujar(g: &G, a: R, e: &Estilo, fotos: &[Arc<Pix>]) {
                 g.poligono(&[p(5.0, 14.0), p(8.0, 9.0), p(25.0, 9.0), p(29.0, 14.0), p(29.0, 20.0), p(5.0, 20.0)], t(255, -0.12));
                 g.redondo(q(5.0, 13.5, 54.0, 41.0), 2.0 * k, t(255, -0.08), t(255, -0.30));
                 if grande { g.redondo(q(9.0, 16.5, 46.0, 30.0), 1.0 * k, 0xFFFFFFFF, 0xFFE4ECF2); g.redondo(q(8.0, 19.0, 48.0, 30.0), 1.0 * k, 0xFFFFFFFF, 0xFFF2F6F9); }
-                let f = q(3.0, 23.0, 58.0, 33.0);
+                dentro(g);
+                let f = q(3.0, 23.0 + baja, 58.0, 33.0 - baja);
                 g.redondo(f, 2.5 * k, t(255, 0.42), t(255, 0.02));
                 if grande { g.rect(r(f.x + 2.0 * k, f.y + 0.8 * k, f.w - 4.0 * k, 1.2 * k), t(230, 0.80)); g.borde(f, 2.5 * k, t(200, -0.32)); }
                 f
@@ -238,9 +244,10 @@ pub fn dibujar(g: &G, a: R, e: &Estilo, fotos: &[Arc<Pix>]) {
                 if grande { g.halo(q(-6.0, 26.0, 76.0, 44.0), t(0x70, 0.10)); }
                 g.redondo(q(5.0, 8.0, 25.0, 17.0), 6.0 * k, t(0xC0, 0.45), t(0x90, 0.0));
                 g.redondo(q(4.0, 13.0, 56.0, 41.0), 7.0 * k, t(0x90, 0.35), t(0xB0, -0.35));
-                let f = q(2.0, 21.0, 60.0, 35.0);
+                dentro(g);
+                let f = q(2.0, 21.0 + baja, 60.0, 35.0 - baja);
                 g.redondo(f, 9.0 * k, t(0x9C, 0.62), t(0xD8, -0.10));
-                if grande { g.redondo(q(5.0, 22.0, 54.0, 14.0), 7.0 * k, 0xB0FFFFFF, 0x0CFFFFFF); g.redondo(q(8.0, 46.0, 48.0, 8.0), 4.0 * k, 0x04FFFFFF, 0x50FFFFFF); }
+                if grande { g.redondo(q(5.0, 22.0 + baja, 54.0, 14.0), 7.0 * k, 0xB0FFFFFF, 0x0CFFFFFF); g.redondo(q(8.0, 46.0, 48.0, 8.0), 4.0 * k, 0x04FFFFFF, 0x50FFFFFF); }
                 g.borde(f, 9.0 * k, t(0xF0, 0.70));
                 f
             }
@@ -254,20 +261,24 @@ pub fn dibujar(g: &G, a: R, e: &Estilo, fotos: &[Arc<Pix>]) {
                     g.poligono(&[i(a), i(b), i(c)], 0xFFFFC2D6);
                 }
                 g.redondo(q(4.0, 14.0, 56.0, 40.0), 10.0 * k, t(255, 0.0), t(255, -0.22));
-                let f = q(2.0, 20.0, 60.0, 37.0);
+                dentro(g);
+                let f = q(2.0, 20.0 + baja, 60.0, 37.0 - baja);
                 g.redondo(f, 13.0 * k, t(255, 0.55), t(255, 0.12));
-                if grande { g.redondo(q(8.0, 21.5, 48.0, 10.0), 5.0 * k, 0x90FFFFFF, 0x08FFFFFF); }
+                if grande { g.redondo(q(8.0, 21.5 + baja, 48.0, 10.0), 5.0 * k, 0x90FFFFFF, 0x08FFFFFF); }
                 g.borde(f, 13.0 * k, t(220, 0.75));
                 f
             }
             _ => {
                 if grande { g.halo(q(-2.0, 46.0, 68.0, 18.0), 0x70000000); }
-                g.redondo(q(4.0, 8.0, 28.0, 18.0), 5.0 * k, t(0xF0, 0.10), t(0xF0, -0.18));
-                g.redondo(q(3.0, 14.0, 58.0, 40.0), 5.0 * k, t(0xF0, 0.0), t(0xF0, -0.34));
+                // sin color elegido es el ámbar de siempre, afinado a mano
+                let v = if e.color.is_none() { [0xF0F2C35C, 0xF0D99A2B, 0xF0E9B44A, 0xF0B97716, 0xD8FFE9A8, 0xE8F0AE38, 0x90FFF6D8] } else { [t(0xF0, 0.10), t(0xF0, -0.18), t(0xF0, 0.0), t(0xF0, -0.34), t(0xD8, 0.55), t(0xE8, 0.0), t(0x90, 0.80)] };
+                g.redondo(q(4.0, 8.0, 28.0, 18.0), 5.0 * k, v[0], v[1]);
+                g.redondo(q(3.0, 14.0, 58.0, 40.0), 5.0 * k, v[2], v[3]);
                 if grande { g.redondo(q(9.0, 18.0, 46.0, 26.0), 2.0 * k, 0xF0FFFFFF, 0xF0DCEBF5); }
-                let f = q(2.0, 24.0, 60.0, 32.0);
-                g.redondo(f, 6.0 * k, t(0xD8, 0.55), t(0xE8, 0.0));
-                if grande { g.redondo(q(5.0, 25.5, 54.0, 11.0), 4.5 * k, 0xA0FFFFFF, 0x10FFFFFF); g.borde(f, 6.0 * k, t(0x90, 0.80)); }
+                dentro(g);
+                let f = q(2.0, 24.0 + baja, 60.0, 32.0 - baja);
+                g.redondo(f, 6.0 * k, v[4], v[5]);
+                if grande { g.redondo(q(5.0, 25.5 + baja, 54.0, 11.0), 4.5 * k, 0xA0FFFFFF, 0x10FFFFFF); g.borde(f, 6.0 * k, v[6]); }
                 f
             }
         };
@@ -286,12 +297,14 @@ pub fn dibujar(g: &G, a: R, e: &Estilo, fotos: &[Arc<Pix>]) {
                 g.parte(f, r((iw - ow) / 2.0, (ih - oh) * 0.35, ow, oh), b, false);
             }
         } else if e.forma == 3 && e.emblema == 0 && grande {
+            // la carita baja con la tapa
+            let cae = baja * 0.6;
             for (cx, s) in [(22.0, 1.0), (42.0, -1.0)] {
-                g.elipse(q(cx - 3.0, 33.0, 6.0, 8.5), 0xFF3A2A48, 0xFF5B3F74);
-                g.elipse(q(cx - 1.8, 34.2, 2.6, 3.0), 0xFFFFFFFF, 0xFFFFFFFF);
-                g.elipse(q(cx - 4.5 - 4.0 * s, 42.0, 7.0, 4.0), 0x90FF6F9C, 0x90FF6F9C);
+                g.elipse(q(cx - 3.0, 33.0 + cae, 6.0, 8.5), 0xFF3A2A48, 0xFF5B3F74);
+                g.elipse(q(cx - 1.8, 34.2 + cae, 2.6, 3.0), 0xFFFFFFFF, 0xFFFFFFFF);
+                g.elipse(q(cx - 4.5 - 4.0 * s, 42.0 + cae, 7.0, 4.0), 0x90FF6F9C, 0x90FF6F9C);
             }
-            let (a, b, c, d) = (p(29.0, 43.0), p(30.5, 46.0), p(33.5, 46.0), p(35.0, 43.0));
+            let (a, b, c, d) = (p(29.0, 43.0 + cae), p(30.5, 46.0 + cae), p(33.5, 46.0 + cae), p(35.0, 43.0 + cae));
             g.curva([a.0, a.1, b.0, b.1, c.0, c.1, d.0, d.1], 0xFF3A2A48, 1.4 * k);
         }
         if e.emblema > 0 {

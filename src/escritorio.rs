@@ -5,7 +5,7 @@
 //! La lectura del orden de los iconos y la forma de quedarse al fondo están adaptadas de Norbanner
 //! (`crates/norbanner-shell/src/desktop_items.rs`, `apps/shell/src/desktop.rs`), licencia MIT,
 //! Copyright (c) 2026 Norbanner contributors y Muelle contributors. Ver CREDITOS.md.
-use crate::{adornos, entrada, estilo, explorador, explorador::vista::carpeta_de, gfx::*, imagenes, ops, portapapeles as pp, sistema::*, tema};
+use crate::{adornos, entrada, estilo, explorador, explorador::vista::{carpeta_viva, zip_vivo}, gfx::*, imagenes, ops, portapapeles as pp, sistema::*, tema};
 use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -44,7 +44,7 @@ impl Drop for Lienzo { fn drop(&mut self) { unsafe { SelectObject(self.dc, self.
 enum Tirar { Nada, Icono(f32, f32, bool), Banda(f32, f32) }
 struct E {
     h: HWND, s: f32, area: RECT, l: Option<Lienzo>, items: Vec<Item>, pos: HashMap<PathBuf, Celda>, vista: Vec<Celda>,
-    sel: HashSet<PathBuf>, antes: HashSet<PathBuf>, cur: Option<PathBuf>, sobre: Option<usize>, meta: Option<usize>, tirar: Tirar, raton: (f32, f32), version: u32,
+    sel: HashSet<PathBuf>, antes: HashSet<PathBuf>, cur: Option<PathBuf>, asomo: crate::asoma::Asomo, sobre: Option<usize>, meta: Option<usize>, tirar: Tirar, raton: (f32, f32), version: u32,
     /// dónde se soltó algo desde otra ventana: ahí aparecen los archivos nuevos
     caida: Option<(Celda, Instant)>,
 }
@@ -298,6 +298,11 @@ impl E {
             g.borde(a, 3.0, 0xC0B5E6FF);
         }
     }
+    /// Dice qué carpeta o .zip tiene el mouse encima, para que se abra. Devuelve si hay que echar a andar el reloj.
+    fn asomar(&mut self) -> bool {
+        let p = self.sobre.and_then(|i| self.items.get(i)).filter(|q| !q.esp && (q.dir || imagenes::ext(&q.ruta) == "zip")).map(|q| q.ruta.clone());
+        self.asomo.sobre(p.as_deref())
+    }
     fn icono(&self, g: &G, q: &Item, a: R, elegido: bool, sobre: bool, meta: bool) {
         let c = r(a.x + 3.0, a.y + 1.0, a.w - 6.0, a.h - 4.0);
         if elegido || meta {
@@ -306,7 +311,8 @@ impl E {
             g.redondo(r(c.x + 2.0, c.y + 1.5, c.w - 4.0, c.h * 0.34), 8.0, 0x48FFFFFF, 0x06FFFFFF);
         } else if sobre { g.redondo(c, 9.0, 0x44FFFFFF, 0x186CC6FF); g.borde(c, 9.0, 0x66CBEBFF); }
         let i = r(a.x + (a.w - 50.0) / 2.0, a.y + 7.0, 50.0, 50.0);
-        if q.dir { carpeta_de(g, &q.ruta, r(i.x - 2.0, i.y + 1.0, 54.0, 48.0), self.h); }
+        if q.dir { carpeta_viva(g, &q.ruta, r(i.x - 2.0, i.y + 1.0, 54.0, 48.0), self.h, self.asomo.valor(&q.ruta)); }
+        else if !q.esp && imagenes::ext(&q.ruta) == "zip" { zip_vivo(g, Some(&q.ruta), r(i.x - 2.0, i.y + 1.0, 54.0, 48.0), self.h, self.asomo.valor(&q.ruta)); }
         else {
             let px = (48.0 * g.s).round() as i32;
             let k = if q.esp { format!("esp:{px}:{}", q.ruta.display()) } else { format!("m:d{px}:{}", q.ruta.display()) };
@@ -368,7 +374,7 @@ pub fn iniciar() {
         let g = leer("escritorio.json").and_then(|t| serde_json::from_str::<Value>(&t).ok());
         let pos: HashMap<PathBuf, Celda> = g.as_ref().and_then(|v| v["pos"].as_object()).map(|m| m.iter().filter_map(|(k, v)| Some((k.into(), (v[0].as_i64()? as i32, v[1].as_i64()? as i32)))).collect()).unwrap_or_default();
         let esp: Vec<PathBuf> = g.as_ref().and_then(|v| v["esp"].as_array()).map(|v| v.iter().filter_map(|x| x.as_str().map(Into::into)).collect()).unwrap_or_default();
-        ACT.set(Some(E { h, s: escala(), area: a, l: None, items: vec![], pos, vista: vec![], sel: HashSet::new(), antes: HashSet::new(), cur: None, sobre: None, meta: None, tirar: Tirar::Nada, raton: (0.0, 0.0), version: tema::version(), caida: None }));
+        ACT.set(Some(E { h, s: escala(), area: a, l: None, items: vec![], pos, vista: vec![], sel: HashSet::new(), antes: HashSet::new(), cur: None, sobre: None, meta: None, tirar: Tirar::Nada, raton: (0.0, 0.0), version: tema::version(), caida: None, asomo: Default::default() }));
         OCULTOS.set(leer("iconos-ocultos.txt").as_deref() == Some("1"));
         con(|e| e.todo());
         ops::Receptor::registrar(h, soltar_en);
@@ -616,6 +622,8 @@ unsafe extern "system" fn wp(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
         WM_TIMER => match w.0 {
             // varias imágenes listas a la vez se dibujan juntas
             2 => { let _ = KillTimer(Some(h), 2); refrescar(); }
+            // una carpeta se está abriendo o cerrando: solo se vuelven a dibujar sus celdas
+            7 => { con(|e| { let v = e.asomo.rutas(); if !e.asomo.paso() { let _ = KillTimer(Some(e.h), 7); } for p in v.into_iter().chain(e.asomo.rutas()) { let i = e.items.iter().position(|q| q.ruta == p); e.celda_sucia(i); } }); }
             _ => if !juego() { recolocar(); mantener(); con(|e| if e.version != tema::version() { e.version = tema::version(); e.todo(); }); adornos::latido(); },
         },
         WM_DISPLAYCHANGE | WM_SETTINGCHANGE => { if m == WM_SETTINGCHANGE && !juego_solo() { recolocar(); } return DefWindowProcW(h, m, w, l); }
@@ -644,13 +652,13 @@ unsafe extern "system" fn wp(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                         e.sel = s;
                         e.todo();
                     }
-                    _ => { let i = e.en(x, y); if i != e.sobre { let a = std::mem::replace(&mut e.sobre, i); e.celda_sucia(a); e.celda_sucia(i); } }
+                    _ => { let i = e.en(x, y); if i != e.sobre { let a = std::mem::replace(&mut e.sobre, i); e.celda_sucia(a); e.celda_sucia(i); if e.asomar() { SetTimer(Some(e.h), 7, 30, None); } } }
                 }
                 None
             }).flatten();
             if let Some(v) = afuera { let _ = ReleaseCapture(); ops::arrastrar(h, &v); }
         }
-        WM_MOUSELEAVE => { con(|e| { let a = e.sobre.take(); e.celda_sucia(a); }); }
+        WM_MOUSELEAVE => { con(|e| { let a = e.sobre.take(); e.celda_sucia(a); if e.asomar() { SetTimer(Some(e.h), 7, 30, None); } }); }
         WM_LBUTTONDOWN | WM_RBUTTONDOWN => {
             let _ = SetForegroundWindow(h);
             let _ = SetFocus(Some(h));

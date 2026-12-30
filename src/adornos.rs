@@ -1,5 +1,5 @@
 //! Widgets del escritorio: placas de vidrio que se mueven con el mouse, y Tsuno de pie sobre el fondo.
-use crate::{anime, escritorio, gfx::*, lateral, letras::{self, Letra}, medios, ops, panel, sistema::*, tema};
+use crate::{anime, compas, escritorio, gfx::*, lateral, letras::{self, Letra}, medios, ops, panel, sistema::*, tema};
 use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
 use windows::core::*;
@@ -21,6 +21,8 @@ thread_local! {
     static BAJA: Cell<Option<(i32, i32)>> = const { Cell::new(None) };
     static PARPADEA: Cell<bool> = const { Cell::new(false) };
     static VERSION: Cell<u32> = const { Cell::new(0) };
+    /// cada cuántos milisegundos se redibuja el de música: seguido mientras suena, y si no una vez por segundo
+    static RITMO: Cell<u32> = const { Cell::new(1000) };
 }
 fn nombre(t: T) -> &'static str { TIPOS.iter().find(|x| x.0 == t).unwrap().1 }
 fn con<O>(h: HWND, f: impl FnOnce(&mut Ad) -> O) -> Option<O> { V.with(|v| v.try_borrow_mut().ok().and_then(|mut v| v.iter_mut().find(|a| a.h == h).map(f))) }
@@ -74,7 +76,7 @@ fn medida(t: T) -> (f32, f32) {
         T::Tsuno => (190.0, 232.0),
         T::Reloj => (164.0, 200.0),
         T::Calendario => (178.0, lateral::m_calendario(&g, 0.0, 178.0, &unsafe { GetLocalTime() }) + 2.0),
-        T::Musica => (264.0, 92.0),
+        T::Musica => (264.0, if compas::puesto() { 104.0 } else { 92.0 }),
         T::Letras => (380.0, 118.0),
         T::Notas => (210.0, lateral::notas().iter().map(|t| g.lineas(t, 172.0, 12.5, 8).len() as f32 * 16.0 + 20.0).sum::<f32>() + 38.0),
     }
@@ -193,12 +195,15 @@ fn dibujar(a: &mut Ad, g: &G, w: f32, h: f32) {
         T::Calendario => { lateral::m_calendario(g, 0.0, w, &t); }
         T::Musica => match medios::musica() {
             Some(m) => {
-                let q = r(12.0, 12.0, 68.0, 68.0);
-                match &m.tapa { Some(p) => { let e = g.encajar(p, q); g.borde(e, 3.0, 0x80CBEBFF); } None => panel::nota(g, q) }
-                g.texto_v(&m.titulo, r(92.0, 10.0, w - 102.0, 20.0), 13.5, 0xFFFFFFFF, true, Al::Izq);
-                g.texto_v(&m.artista, r(92.0, 29.0, w - 102.0, 17.0), 11.5, 0xFFD3E4F1, false, Al::Izq);
+                // con la música en movimiento: el disco asoma tras la carátula y abajo va la onda del avance
+                let (viva, p) = (compas::puesto(), compas::pulso());
+                let q = r(12.0, if viva { 10.0 } else { 12.0 }, 68.0, 68.0);
+                let tx = 92.0f32.max(compas::caratula(g, &m, q, &p, true) + 8.0);
+                g.texto_v(&m.titulo, r(tx, 10.0, w - tx - 10.0, 20.0), 13.5, 0xFFFFFFFF, true, Al::Izq);
+                g.texto_v(&m.artista, r(tx, 29.0, w - tx - 10.0, 17.0), 11.5, 0xFFD3E4F1, false, Al::Izq);
                 let (so, z) = (a.sobre, &mut a.z);
-                panel::botones_musica(g, 92.0 + (w - 102.0) / 2.0, 66.0, m.sonando, |o| so == Some(Z::Orden(o)), |b, o| z.push((b, Z::Orden(o))));
+                panel::botones_musica(g, tx + (w - tx - 10.0) / 2.0, if viva { 62.0 } else { 66.0 }, m.sonando, |o| so == Some(Z::Orden(o)), |b, o| z.push((b, Z::Orden(o))));
+                if viva { compas::onda(g, r(14.0, 83.0, w - 28.0, 12.0), (m.dura > 0.0).then(|| m.ahora() / m.dura), &p); }
             }
             None => { panel::nota(g, r(12.0, 12.0, 68.0, 68.0)); g.texto_v("Nada sonando", r(92.0, 0.0, w - 102.0, h), 13.0, 0xFFC9E6F8, false, Al::Izq); }
         },
@@ -224,6 +229,9 @@ fn dibujar(a: &mut Ad, g: &G, w: f32, h: f32) {
     }
     g.borde(r(0.0, 0.0, w, h), 8.0, 0x90CBEBFF);
 }
+/// Solo para pruebas: el widget de música dibujado en un lienzo cualquiera.
+#[cfg(feature = "volcar")]
+pub fn probar_musica(g: &G, w: f32, h: f32) { dibujar(&mut Ad { t: T::Musica, h: HWND::default(), x: 0.0, y: 0.0, z: vec![], sobre: None, clave: String::new() }, g, w, h); }
 fn letra(g: &G, w: f32, h: f32) {
     let centro = |t: &str| g.texto_v(t, r(16.0, 0.0, w - 32.0, h), 14.0, 0xFFC9E6F8, false, Al::Cen);
     let Some(m) = medios::musica() else { return centro("♪  Pon música y aquí aparece la letra") };
@@ -250,11 +258,18 @@ unsafe extern "system" fn wp(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
         WM_WINDOWPOSCHANGING => escritorio::quieta(l),
         WM_TIMER => match w.0 {
             2 => { let _ = KillTimer(Some(h), 2); PARPADEA.set(false); pintar_ad(h); }
-            _ => if !tapado() {
-                if con(h, |a| a.t) == Some(T::Tsuno) && GetTickCount64() / 1000 % 4 == 0 { PARPADEA.set(true); SetTimer(Some(h), 2, 160, None); }
-                colocar_si(h);
-                pintar_ad(h);
-            },
+            _ => {
+                let t = con(h, |a| a.t);
+                let tapado = tapado();
+                // el de música se redibuja seguido mientras suena y está a la vista
+                let rapido = t == Some(T::Musica) && !tapado && compas::sigue();
+                if t == Some(T::Musica) { let cada = if rapido { 40 } else { 1000 }; if RITMO.replace(cada) != cada { SetTimer(Some(h), 1, cada, None); } }
+                if !tapado {
+                    if t == Some(T::Tsuno) && GetTickCount64() / 1000 % 4 == 0 { PARPADEA.set(true); SetTimer(Some(h), 2, 160, None); }
+                    if !rapido || GetTickCount64() % 1000 < 40 { colocar_si(h); }
+                    pintar_ad(h);
+                }
+            }
         },
         WM_MOUSEMOVE => {
             seguir_raton(h);

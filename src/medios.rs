@@ -53,9 +53,10 @@ pub fn iniciar() {
     #[cfg(feature = "volcar")]
     if let Some(v) = std::env::var_os("LH_MUSICA_FALSA") {
         FALSA.store(true, Relaxed);
-        // «nada»: como cuando no suena ninguna
+        // «nada»: como cuando no suena ninguna; «cuadrada»: con una carátula cuadrada, como las de los discos
         if v != "nada" {
-            *ACTUAL.lock().unwrap() = Some(Musica { titulo: "Canción de prueba con un nombre bien largo, para que se deslice".into(), artista: "Artista de ejemplo".into(), sonando: true, tapa: Pix::de_bytes(crate::anime::FONDO).map(|p| Arc::new(p.reducir(160, 90))), va: 42.0, dura: 215.0, leido: Some(std::time::Instant::now()), app: "Spotify".into() });
+            let alto = if v == "cuadrada" { 160 } else { 90 };
+            *ACTUAL.lock().unwrap() = Some(Musica { titulo: "Canción de prueba con un nombre bien largo, para que se deslice".into(), artista: "Artista de ejemplo".into(), sonando: true, tapa: Pix::de_bytes(crate::anime::FONDO).map(|p| Arc::new(p.reducir(160, alto))), va: 42.0, dura: 215.0, leido: Some(std::time::Instant::now()), app: "Spotify".into() });
             SUENA.store(true, Relaxed);
         }
         return;

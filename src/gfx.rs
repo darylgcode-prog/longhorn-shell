@@ -298,6 +298,11 @@ impl G {
     pub fn curva(&self, p: [f32; 8], c: u32, g: f32) {
         self.pluma(c, g, |pl| unsafe { GdipDrawBezier(self.gp, pl, p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7]); });
     }
+    /// Una línea continua por varios puntos, con las esquinas redondeadas.
+    pub fn trazo(&self, pts: &[(f32, f32)], c: u32, g: f32) {
+        let v: Vec<PointF> = pts.iter().map(|p| PointF { X: p.0, Y: p.1 }).collect();
+        self.pluma(c, g, |p| unsafe { GdipSetPenLineJoin(p, LineJoinRound); GdipDrawLines(self.gp, p, v.as_ptr(), v.len() as i32); });
+    }
     pub fn poligono(&self, pts: &[(f32, f32)], c: u32) {
         let v: Vec<PointF> = pts.iter().map(|p| PointF { X: p.0, Y: p.1 }).collect();
         self.solido(c, |b| unsafe { GdipFillPolygon(self.gp, b, v.as_ptr(), v.len() as i32, FillModeAlternate); });
@@ -481,6 +486,10 @@ impl G {
             GdipDisposeImage(b as *mut GpImage);
         }
     }
+    /// Dibuja `f` sin salirse de `a`, ni del recorte que ya hubiera.
+    pub fn recortado(&self, a: R, f: impl FnOnce(&G)) {
+        unsafe { let mut e = 0u32; GdipSaveGraphics(self.gp, &mut e); GdipSetClipRect(self.gp, a.x, a.y, a.w, a.h, CombineModeIntersect); f(self); GdipRestoreGraphics(self.gp, e); }
+    }
     /// Dibuja `f` girado `grados` en torno a un punto.
     pub fn girar(&self, cx: f32, cy: f32, grados: f32, f: impl FnOnce(&G)) {
         unsafe {
@@ -492,6 +501,11 @@ impl G {
             f(self);
             GdipRestoreGraphics(self.gp, e);
         }
+    }
+    /// Dibuja `f` corrido de lugar.
+    #[cfg(feature = "volcar")]
+    pub fn mover(&self, dx: f32, dy: f32, f: impl FnOnce(&G)) {
+        unsafe { let mut e = 0u32; GdipSaveGraphics(self.gp, &mut e); GdipTranslateWorldTransform(self.gp, dx, dy, MatrixOrderPrepend); f(self); GdipRestoreGraphics(self.gp, e); }
     }
     /// Reflejo de vidrio que sigue al mouse dentro de `a`.
     pub fn reflejo(&self, a: R, x: f32, y: f32, d: f32) {
@@ -531,13 +545,13 @@ impl G {
         }
     }
     /// Encaja la imagen dentro de `a` sin deformarla; nunca la agranda.
-    pub fn encajar(&self, i: &Pix, a: R) -> R {
+    /// Dónde queda una imagen al encajarla en `a`: centrada, entera y sin agrandarla.
+    pub fn encaje(&self, i: &Pix, a: R) -> R {
         let (w, h) = (i.w as f32 / self.s, i.h as f32 / self.s);
         let k = (a.w / w).min(a.h / h).min(1.0);
-        let d = r(a.x + (a.w - w * k) / 2.0, a.y + (a.h - h * k) / 2.0, w * k, h * k);
-        self.imagen(i, d);
-        d
+        r(a.x + (a.w - w * k) / 2.0, a.y + (a.h - h * k) / 2.0, w * k, h * k)
     }
+    pub fn encajar(&self, i: &Pix, a: R) -> R { let d = self.encaje(i, a); self.imagen(i, d); d }
     /// Emblema propio de Inicio: una esfera con unos cuernos largos.
     pub fn emblema(&self, cx: f32, cy: f32, d: f32, activo: bool) {
         if crate::diseno::colina() { crate::tema::crudo(|| crate::diseno::emblema(self, cx, cy, d)); return; }

@@ -106,10 +106,15 @@ impl E {
         let clave = if propio { format!("i:{p}:{}", e.ruta.display()) } else { format!("i:{p}:{}:{x}", e.dir) };
         imagenes::pedir(self.h, clave, e.ruta.clone(), p, Tipo::Icono)
     }
+    /// Dice qué carpeta o .zip tiene el mouse encima, para que se abra. Devuelve si hay que echar a andar el reloj.
+    pub(super) fn asomar(&mut self) -> bool {
+        let p = self.sobre_i.filter(|_| self.cuad).and_then(|(k, i)| self.t().p.get(k).and_then(|p| p.ents.get(i))).filter(|e| !e.zip && (e.dir || imagenes::ext(Path::new(&e.nombre)) == "zip")).map(|e| e.ruta.clone());
+        self.asomo.sobre(p.as_deref())
+    }
     pub(super) fn dibujar_icono(&self, g: &G, e: &Entrada, a: R, mini: bool) {
         // las carpetas son nuestras: vidrio ámbar que se ve nítido a cualquier tamaño
-        if e.dir { carpeta_de(g, &e.ruta, a, self.h); return; }
-        if imagenes::ext(Path::new(&e.nombre)) == "zip" { let d = a.w.min(a.h); icono_lugar(g, &Lugar::Zip(PathBuf::new(), String::new()), self.h, a.x + (a.w - d) / 2.0, a.y + (a.h - d) / 2.0, d); return; }
+        if e.dir { carpeta_viva(g, &e.ruta, a, self.h, if e.zip { 0.0 } else { self.asomo.valor(&e.ruta) }); return; }
+        if imagenes::ext(Path::new(&e.nombre)) == "zip" { zip_vivo(g, Some(e.ruta.as_path()).filter(|_| !e.zip && !e.nube), a, self.h, self.asomo.valor(&e.ruta)); return; }
         match self.imagen(e, a.w, mini) { Some(i) => { g.encajar(&i, a); } None => hoja(g, a) }
     }
 
@@ -632,7 +637,11 @@ impl E {
 }
 pub(super) fn hueco_previa(w: f32, h: f32) -> R { let a = r(w * 0.12, h * 0.07, w * 0.76, h * 0.84); r(a.x + 22.0, a.y + 46.0, a.w - 44.0, a.h - 84.0) }
 pub(super) fn icono_grande(g: &G, l: &Lugar, h: HWND, x: f32, y: f32, d: f32) { icono_lugar(g, l, h, x, y, d) }
-pub fn carpeta_de(g: &G, p: &Path, a: R, h: HWND) { if clara() { return con_piel(Piel::Vidrio, || carpeta_de(g, p, a, h)); } match estilo::de(p) { Some(e) => estilo::pintar_carpeta(g, a, &e, h), None => carpeta_vidrio(g, a) } }
+pub fn carpeta_de(g: &G, p: &Path, a: R, h: HWND) { carpeta_viva(g, p, a, h, 0.0) }
+/// La carpeta abierta `v` (0 cerrada, 1 del todo), asomando lo que guarda.
+pub fn carpeta_viva(g: &G, p: &Path, a: R, h: HWND, v: f32) { if clara() { return con_piel(Piel::Vidrio, || carpeta_viva(g, p, a, h, v)); } crate::asoma::carpeta(g, p, a, h, v) }
+/// Un .zip, con su cierre corrido `v`. Sin `p` es solo el dibujo.
+pub fn zip_vivo(g: &G, p: Option<&Path>, a: R, h: HWND, v: f32) { if clara() { return con_piel(Piel::Vidrio, || zip_vivo(g, p, a, h, v)); } crate::asoma::zip(g, p, a, h, v) }
 pub(super) fn miles(n: usize) -> String {
     let s = n.to_string();
     s.chars().enumerate().flat_map(|(i, c)| (i > 0 && (s.len() - i) % 3 == 0).then_some('.').into_iter().chain([c])).collect()
@@ -655,17 +664,10 @@ fn medir_uso(g: &G, a: R, p: f32) {
     let (c1, c2) = if p > 0.9 { (0xFFFFC0A0, 0xFFD8482A) } else { (0xFFB5F0FF, 0xFF2C9AE0) };
     g.redondo(r(a.x, a.y, l, a.h), rad, c1, c2);
 }
+/// La carpeta sin aspecto propio: del color del tema si así se pidió, o el ámbar de siempre.
 fn carpeta_vidrio(g: &G, a: R) {
     if clara() { return con_piel(Piel::Vidrio, || carpeta_vidrio(g, a)); }
-    let d = a.w.min(a.h);
-    let (x, y, k) = (a.x + (a.w - d) / 2.0, a.y + (a.h - d) / 2.0, d / 64.0);
-    let q = |px: f32, py: f32, w: f32, h: f32| r(x + px * k, y + py * k, w * k, h * k);
-    if d > 30.0 { g.halo(q(-2.0, 46.0, 68.0, 18.0), 0x70000000); }
-    g.redondo(q(4.0, 8.0, 28.0, 18.0), 5.0 * k, 0xF0F2C35C, 0xF0D99A2B);
-    g.redondo(q(3.0, 14.0, 58.0, 40.0), 5.0 * k, 0xF0E9B44A, 0xF0B97716);
-    if d > 30.0 { g.redondo(q(9.0, 18.0, 46.0, 26.0), 2.0 * k, 0xF0FFFFFF, 0xF0DCEBF5); }
-    g.redondo(q(2.0, 24.0, 60.0, 32.0), 6.0 * k, 0xD8FFE9A8, 0xE8F0AE38);
-    if d > 30.0 { g.redondo(q(5.0, 25.5, 54.0, 11.0), 4.5 * k, 0xA0FFFFFF, 0x10FFFFFF); g.borde(q(2.0, 24.0, 60.0, 32.0), 6.0 * k, 0x90FFF6D8); }
+    crate::asoma::lisa(g, a);
 }
 fn hoja(g: &G, a: R) {
     if clara() { return con_piel(Piel::Vidrio, || hoja(g, a)); }
@@ -691,7 +693,7 @@ fn icono_lugar(g: &G, l: &Lugar, h: HWND, x: f32, y: f32, d: f32) {
             g.redondo(r(x + 1.6 * k, y + 2.6 * k, 14.8 * k, 8.8 * k), 1.0 * k, 0xFF5CC2FF, 0xFF0F4C80);
             g.redondo(r(x + 5.0 * k, y + 14.0 * k, 8.0 * k, 2.4 * k), 1.0 * k, 0xF0EAF5FC, 0xF08FB0C8);
         }
-        Lugar::Zip(..) => { carpeta_vidrio(g, r(x, y, d, d)); let k = d / 18.0; for i in 0..4 { g.rect(r(x + 8.0 * k + (i % 2) as f32 * 1.6 * k, y + (7.0 + i as f32 * 2.0) * k, 1.6 * k, 2.0 * k), 0xFF6A3F00); } }
+        Lugar::Zip(..) => crate::asoma::zip(g, None, r(x, y, d, d), h, 0.0),
         Lugar::Dir(p) if p.parent().is_none() => disco(g, x, y, d),
         Lugar::Dir(p) if estilo::de(p).is_some() => carpeta_de(g, p, r(x, y, d, d), h),
         _ => if d > 30.0 { carpeta_vidrio(g, r(x, y, d, d)) } else { carpeta_icono(g, x, y + d * 0.06, d) },
@@ -762,7 +764,8 @@ pub(super) unsafe extern "system" fn wp(h: HWND, m: u32, w: WPARAM, l: LPARAM) -
             let z = if m == WM_NCMOUSELEAVE { None } else { match w.0 as u32 { HTMINBUTTON => Some(Z::Min), HTMAXBUTTON => Some(Z::Max), HTCLOSE => Some(Z::Cerrar), _ => None } };
             let mut hacer = None;
             if let Some(mut e) = tomar() {
-                if e.sobre != z { e.sobre = z; e.sobre_i = None; e.pintar(); }
+                // (en las pruebas el mouse es simulado y el aviso de que «salió» no cuenta)
+                if e.sobre != z && !(crate::marco::quieta() && m == WM_NCMOUSELEAVE) { e.sobre = z; e.sobre_i = None; if e.asomar() { SetTimer(Some(h), 6, 30, None); } e.pintar(); }
                 if m == WM_NCMOUSEMOVE && z.is_some() { let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE | TME_NONCLIENT, hwndTrack: h, dwHoverTime: 0 }; let _ = TrackMouseEvent(&mut t); }
                 if m == WM_NCLBUTTONDOWN { e.nc = z; }
                 if m == WM_NCLBUTTONUP && z.is_some() && e.nc.take() == z { hacer = z; }
@@ -809,13 +812,15 @@ pub(super) unsafe extern "system" fn wp(h: HWND, m: u32, w: WPARAM, l: LPARAM) -
                 if e.sobre != z || e.sobre_i != i {
                     let solo = e.sobre == z && e.lienzo.is_some();
                     e.sobre = z; e.sobre_i = i; seguir_raton(h);
+                    if e.asomar() { SetTimer(Some(h), 6, 30, None); }
                     if solo { e.pintar_pared() } else { e.pintar() }
                 }
             }
             drop(e);
             ejecutar(h);
         }
-        WM_MOUSELEAVE => if let Some(mut e) = tomar() { e.sobre = None; e.sobre_i = None; e.pintar(); },
+        // en las pruebas el mouse es simulado: Windows avisa de inmediato que «salió», y ese aviso no cuenta
+        WM_MOUSELEAVE if !(crate::marco::quieta() && w.0 == 0) => if let Some(mut e) = tomar() { e.sobre = None; e.sobre_i = None; if e.asomar() { SetTimer(Some(h), 6, 30, None); } e.pintar(); },
         WM_LBUTTONDOWN | WM_RBUTTONDOWN => {
             let Some(mut e) = tomar() else { return LRESULT(0) };
             let (x, y) = raton(l, e.s);
@@ -920,7 +925,10 @@ pub(super) unsafe extern "system" fn wp(h: HWND, m: u32, w: WPARAM, l: LPARAM) -
             let _ = UpdateWindow(h);
             if let Some(l) = l { l.espera.store(false, std::sync::atomic::Ordering::Relaxed); }
         }
-        WM_TIMER => match w.0 { 5 => { let _ = KillTimer(Some(h), 5); if let Some(e) = tomar() { e.pintar(); } } _ => { let _ = KillTimer(Some(h), w.0); let _ = PostMessageW(Some(h), WM_CARGA, WPARAM(0), LPARAM(0)); } },
+        WM_TIMER => match w.0 {
+            // una carpeta se está abriendo o cerrando
+            6 => if let Some(mut e) = tomar() { if !e.asomo.paso() { let _ = KillTimer(Some(h), 6); } if e.lienzo.is_none() { e.pintar(); } else if !e.animando { e.pintar_pared(); } },
+            5 => { let _ = KillTimer(Some(h), 5); if let Some(e) = tomar() { e.pintar(); } } _ => { let _ = KillTimer(Some(h), w.0); let _ = PostMessageW(Some(h), WM_CARGA, WPARAM(0), LPARAM(0)); } },
         WM_CARGA => {
             let ms: Vec<Mensaje> = { let mut b = BUZON.lock().unwrap(); let (a, o) = std::mem::take(&mut *b).into_iter().partition(|x| x.0 == h.0 as isize); *b = o; a.into_iter().map(|x: (isize, Mensaje)| x.1).collect() };
             match tomar() {

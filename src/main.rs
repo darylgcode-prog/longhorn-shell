@@ -27,6 +27,8 @@ mod charla;
 mod cielo;
 mod campo;
 mod clima;
+mod asoma;
+mod compas;
 mod config;
 mod cuidado;
 mod cursores;
@@ -215,6 +217,8 @@ fn main() {
         match (a.first().map(String::as_str), a.get(1)) {
             (Some("--cursores"), Some(r)) => { cursores::volcar(r); return; }
             (Some("--mascotas"), Some(r)) => { paseo::volcar(r); return; }
+            (Some("--compas"), Some(r)) => { medios::iniciar(); compas::volcar(r); return; }
+            (Some("--carpetas"), Some(r)) => { asoma::volcar(r); return; }
             (Some("--quien"), Some(r)) => { ancla::volcar_quien(r.parse().unwrap_or(0)); return; }
             (Some("--sanar"), _) => { ancla::volcar_sanar(); return; }
             (Some("--tareas"), r) => { tareas::volcar(r.map(String::as_str)); return; }
@@ -314,6 +318,7 @@ fn main() {
         estilo::poner_al_dia();
         if sistema::quiere_carpetas() { sistema::carpetas(true); }
         medios::iniciar();
+        tema::sigue_la_musica();
         clima::iniciar();
         if anime::activo() { anime::petalos(true); }
         if escritorio::quiere() { escritorio::iniciar(); }

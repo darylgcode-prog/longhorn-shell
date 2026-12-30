@@ -74,7 +74,7 @@ impl Drop for E { fn drop(&mut self) { self.parar(); } }
 enum Ef { Ver(Vec<(PathBuf, bool)>, usize), Abrir(PathBuf), Menu(Vec<Entrada>, bool), MenuFondo, Arrastrar(Vec<PathBuf>), Aviso(String), Presentar(Vec<(PathBuf, bool)>, usize), Props(PathBuf), PedirColor, PedirFoto, Cerrar, Papelera, Terminal(PathBuf), Eliminar(Vec<PathBuf>, bool), Pegar(PathBuf), Zip(PathBuf, PathBuf), Extraer(PathBuf) }
 
 struct E {
-    h: HWND, s: f32, w: f32, a: f32, pest: Vec<Pestana>, act: usize, zonas: Vec<(R, Z)>, sobre: Option<Z>, sobre_i: Option<(usize, usize)>, raton: (f32, f32),
+    h: HWND, s: f32, w: f32, a: f32, pest: Vec<Pestana>, act: usize, zonas: Vec<(R, Z)>, sobre: Option<Z>, sobre_i: Option<(usize, usize)>, asomo: crate::asoma::Asomo, raton: (f32, f32),
     foco: Foco, dir: Campo, dlg: Option<Dialogo>, asp: Option<Aspecto>, previa: Option<(PathBuf, Option<Vec<String>>)>, unidades: Vec<Unidad>, lugares: Vec<Option<PathBuf>>,
     cuad: bool, col: Col, asc: bool, ocultos: bool, banda: Option<((f32, f32), Vec<bool>)>, baja: Option<(f32, f32, usize, bool)>, soltar: Option<(usize, Option<usize>)>,
     ef: Vec<Ef>, deshacer: Vec<Vec<(PathBuf, PathBuf)>>, animando: bool, tipeo: (String, u64), nc: Option<Z>,
@@ -218,7 +218,7 @@ fn crear(v: Vec<Lugar>, act: usize) -> Result<()> {
             (90.0 * s) as i32, (60.0 * s) as i32, (1120.0 * s) as i32, (720.0 * s) as i32, None, None, None, None)?;
         let n = v.len();
         let mut e = E {
-            h, s, w: 0.0, a: 0.0, pest: v.into_iter().map(|l| Pestana { p: vec![Panel::nuevo(l)], foco: 0 }).collect(), act: act.min(n - 1), zonas: vec![], sobre: None, sobre_i: None, raton: (-1.0, -1.0),
+            h, s, w: 0.0, a: 0.0, pest: v.into_iter().map(|l| Pestana { p: vec![Panel::nuevo(l)], foco: 0 }).collect(), act: act.min(n - 1), zonas: vec![], sobre: None, sobre_i: None, asomo: Default::default(), raton: (-1.0, -1.0),
             foco: Foco::Archivos, dir: Default::default(), dlg: None, asp: None, previa: None, unidades: vec![], lugares: LUGARES.iter().map(|l| conocida(&l.1)).collect(),
             cuad: leer("vista.txt").as_deref() != Some("lista"), pano: leer("vista.txt").as_deref() == Some("pano"), pilas: leer("vista.txt").as_deref() == Some("pilas"), modo_pilas: leer("pilas.txt").and_then(|t| pilas::MODOS.iter().position(|m| m.1 == t)).unwrap_or(0) as u8, abanico: None, banda_si: leer("franja.txt").as_deref() != Some("no"), llegada: std::time::Instant::now(), tirar: None, cine: None, puesto: None, todo: Cell::new(true), mio: Cell::new(false), aparte: false, paredes: vec![], lienzo: None, latido: None, reloj: std::time::Instant::now(), col: Col::Nombre, asc: true, ocultos: false, banda: None, baja: None, soltar: None,
             ef: vec![], deshacer: vec![], animando: false, tipeo: Default::default(), nc: None,
@@ -229,11 +229,11 @@ fn crear(v: Vec<Lugar>, act: usize) -> Result<()> {
         e.animar();
         VS.with(|v| v.borrow_mut().push((h.0 as isize, std::rc::Rc::new(RefCell::new(e)))));
         vidrio_ventana(h);
-        let _ = SetWindowPos(h, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER);
+        let _ = SetWindowPos(h, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         medir(h);
         ops::Receptor::registrar(h, soltar_en);
-        let _ = ShowWindow(h, SW_SHOW);
-        let _ = SetForegroundWindow(h);
+        // en las pruebas se abre al fondo, detrás de todo: no tapa ni le quita el teclado a lo que se está usando
+        if crate::marco::quieta() { let _ = SetWindowPos(h, Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE); } else { let _ = ShowWindow(h, SW_SHOW); let _ = SetForegroundWindow(h); }
         Ok(())
     }
 }
@@ -384,7 +384,7 @@ impl E {
         if ir { self.cambiar(self.act + 1); }
         self.repartir();
     }
-    fn cambiar(&mut self, i: usize) { self.act = i; self.foco = Foco::Archivos; self.previa = None; self.sobre_i = None; self.titular(); }
+    fn cambiar(&mut self, i: usize) { self.act = i; self.foco = Foco::Archivos; self.previa = None; self.sobre_i = None; self.asomo.soltar(); self.titular(); }
     fn cerrar_pest(&mut self, i: usize) {
         if self.pest.len() == 1 { self.ef.push(Ef::Cerrar); return; }
         self.pest.remove(i);
@@ -475,6 +475,7 @@ impl E {
         if t.p.len() == 2 { let f = t.foco; t.p.remove(1 - f); t.foco = 0; }
         else { let mut p = Panel::nuevo(t.p[0].lugar.clone()); p.cargar(self.h, self.ocultos); t.p.push(p); t.foco = 1; }
         self.sobre_i = None;
+        self.asomo.soltar();
         self.repartir();
     }
     fn ver_previa(&mut self, alternar: bool) {
@@ -634,7 +635,7 @@ impl E {
             }
             Z::Linea => {}
             Z::Tarea(i) => self.tarea(i),
-            Z::Filtro(f) => { self.pm().poner_filtro(f); self.sobre_i = None; self.animar(); }
+            Z::Filtro(f) => { self.pm().poner_filtro(f); self.sobre_i = None; self.asomo.soltar(); self.animar(); }
             Z::Franja => { self.banda_si ^= true; guardar("franja.txt", if self.banda_si { "si" } else { "no" }); self.repartir(); }
             Z::Cuad | Z::Lista => {
                 self.pano = false;

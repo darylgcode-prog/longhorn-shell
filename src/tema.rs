@@ -4,9 +4,9 @@ use crate::{gfx::Pix, sistema::*};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::Mutex;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::{GetSysColor, InvalidateRect, COLOR_DESKTOP};
@@ -124,6 +124,7 @@ pub fn bgr(c: u32) -> u32 { let c = color(c); (c & 255) << 16 | (c & 0xFF00) | (
 /// Tema elegido; None es automático.
 pub fn elegido() -> Option<usize> { leer("tema.txt").and_then(|t| t.trim().parse().ok()).filter(|i| *i < TEMAS.len()) }
 pub fn elegir(i: Option<usize>) {
+    A_MANO.store(true, Relaxed);
     guardar("tema.txt", &i.map(|i| i.to_string()).unwrap_or("auto".into()));
     aplicar(i.map(|i| TEMAS[i].1).unwrap_or_else(|| ultima_auto().unwrap_or(TEMAS[0].1)));
 }
@@ -134,9 +135,10 @@ fn propio() -> Option<Paleta> {
     let (h, s) = (v.next()?, v.next()?);
     Some(p(h, v.next().unwrap_or(h - 35.0), s))
 }
-pub fn elegir_propio(c: u32) { let (h, s, _) = a_hsl(c); guardar("tema.txt", &format!("propio {h} {}", s.clamp(0.1, 0.95))); releer(); }
+pub fn elegir_propio(c: u32) { A_MANO.store(true, Relaxed); let (h, s, _) = a_hsl(c); guardar("tema.txt", &format!("propio {h} {}", s.clamp(0.1, 0.95))); releer(); }
 /// Desde los deslizadores: se ve al instante, sin el viaje de colores.
 pub fn poner_propia(q: Paleta) {
+    A_MANO.store(true, Relaxed);
     guardar("tema.txt", &format!("propio {} {} {}", q.h1, q.s, q.h2));
     *META.lock().unwrap() = q;
     PASO.fetch_add(1, Relaxed);
@@ -147,11 +149,55 @@ pub fn paleta_de(c: u32) -> Paleta { let (h, s, _) = a_hsl(c); p(h, (h - 35.0).r
 pub fn es_auto() -> bool { elegido().is_none() && propio().is_none() }
 pub fn es_propio() -> bool { propio().is_some() }
 fn fija() -> Option<Paleta> { elegido().map(|i| TEMAS[i].1).or_else(propio) }
-pub fn releer() { aplicar(fija().or_else(ultima_auto).unwrap_or(TEMAS[0].1)); }
-fn ultima_auto() -> Option<Paleta> {
-    let t = leer("tema_auto.txt")?;
+pub fn releer() { aplicar(cancion().or_else(fija).or_else(ultima_auto).unwrap_or(TEMAS[0].1)); }
+fn tres(t: &str) -> Option<Paleta> {
     let v: Vec<f32> = t.split_whitespace().filter_map(|x| x.parse().ok()).filter(|x: &f32| x.is_finite()).collect();
     (v.len() == 3).then(|| p(v[0], v[1], v[2]))
+}
+fn ultima_auto() -> Option<Paleta> { tres(&leer("tema_auto.txt")?) }
+
+// ---------- colores según la canción ----------
+/// La barra, que es quien sabe qué suena, deja anotados los colores de la carátula y renueva la nota cada pocos
+/// segundos. Las demás ventanas de Longhorn (cada accesorio corre por su cuenta) los leen de ahí: una nota vieja es de
+/// una barra que ya no está, y no cuenta.
+const NOTA: &str = "tema_cancion.txt";
+static CANTA: AtomicBool = AtomicBool::new(false);
+/// Al elegir un color a mano, la canción que suena deja de mandar; vuelve a mandar la siguiente.
+static A_MANO: AtomicBool = AtomicBool::new(false);
+/// Lo llama quien tiene la música a la vista: desde entonces es este programa el que anota los colores.
+pub fn sigue_la_musica() { CANTA.store(true, Relaxed); }
+fn cancion() -> Option<Paleta> {
+    if A_MANO.load(Relaxed) { return None; }
+    let r = carpeta().join(NOTA);
+    if std::fs::metadata(&r).ok()?.modified().ok()?.elapsed().ok()?.as_secs() > 20 { return None; }
+    tres(&std::fs::read_to_string(r).ok()?)
+}
+#[derive(Default)]
+struct Cancion { /** canción de la carátula ya mirada, y sus colores */ clave: String, pal: Option<Paleta>, /** cuándo sonó por última vez, y desde cuándo suena sin carátula */ sono: Option<Instant>, sin: Option<Instant>, /** lo anotado, y cuándo */ nota: Option<(Paleta, Instant)>, /** la canción que se dejó de seguir por elegir un color a mano */ fuera: Option<String> }
+impl Cancion {
+    /// Con lo que suena en este momento, dice qué colores mandan; None son los de siempre. `a_mano`: se acaba de elegir
+    /// un color; `vale`: el efecto está encendido y no hay juego.
+    fn mirar(&mut self, m: Option<&crate::medios::Musica>, a_mano: bool, vale: bool, ahora: Instant) -> Option<Paleta> {
+        if let Some(m) = m.filter(|m| m.sonando) {
+            self.sono = Some(ahora);
+            let k = format!("{}|{}", m.titulo, m.artista);
+            match &m.tapa {
+                Some(t) => { if k != self.clave || self.pal.is_none() { self.pal = Some(analizar(t)); self.clave = k; self.fuera = None; } self.sin = None; }
+                // la carátula llega un poco después que el título: mientras tanto siguen los colores de la anterior
+                None => if k != self.clave && ahora.duration_since(*self.sin.get_or_insert(ahora)).as_secs() >= 6 { self.pal = None; },
+            }
+        }
+        if a_mano { self.fuera = Some(self.clave.clone()); }
+        // en pausa los colores se quedan un rato, por si es solo un momento
+        self.pal.filter(|_| vale && self.fuera.as_ref() != Some(&self.clave) && self.sono.is_some_and(|t| ahora.duration_since(t).as_secs() < 25))
+    }
+    fn paso(&mut self) {
+        let m = crate::medios::musica();
+        match self.mirar(m.as_ref(), A_MANO.swap(false, Relaxed), crate::efectos::on(crate::efectos::K::Cancion) && !juego(), Instant::now()) {
+            Some(q) => if self.nota.map_or(true, |(a, t)| a != q || t.elapsed().as_secs() >= 8) { guardar(NOTA, &format!("{} {} {}", q.h1, q.h2, q.s)); self.nota = Some((q, Instant::now())); },
+            None => if self.nota.take().is_some() { borrar(NOTA); },
+        }
+    }
 }
 static META: Mutex<Paleta> = Mutex::new(TEMAS[0].1);
 static PASO: AtomicU32 = AtomicU32::new(0);
@@ -239,22 +285,61 @@ pub fn iniciar() {
     releer();
     HILO.store(unsafe { GetCurrentThreadId() }, Relaxed);
     std::thread::spawn(|| {
-        let mut vista = String::new();
+        let (mut vista, mut c, mut sonaba) = (String::new(), Cancion::default(), false);
         loop {
             crate::partes::revisar();
+            if CANTA.load(Relaxed) { c.paso(); }
+            // mientras suena música con carátula, mandan sus colores; al callar vuelven los de siempre
+            let m = cancion();
             match fija() {
-                Some(q) => { aplicar(q); vista.clear(); }
+                Some(q) => { if m.is_none() { aplicar(q); } vista.clear(); }
                 None => {
                     let (f, a, t) = del_fondo();
                     if f != vista {
                         let q = calcular(&a, &t);
                         // se pudo cambiar a un tema fijo mientras se analizaba
-                        if fija().is_none() { guardar("tema_auto.txt", &format!("{} {} {}", q.h1, q.h2, q.s)); aplicar(q); }
+                        if fija().is_none() { guardar("tema_auto.txt", &format!("{} {} {}", q.h1, q.h2, q.s)); if m.is_none() { aplicar(q); } }
                         vista = f;
-                    }
+                    } else if m.is_none() && sonaba { if let Some(q) = ultima_auto() { aplicar(q); } }
                 }
             }
+            if let Some(q) = m { aplicar(q); }
+            sonaba = m.is_some();
             std::thread::sleep(Duration::from_millis(1500));
         }
     });
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+    use crate::medios::Musica;
+    use std::sync::Arc;
+    fn suena(titulo: &str, color: Option<u32>, sonando: bool) -> Musica { Musica { titulo: titulo.into(), artista: "alguien".into(), sonando, tapa: color.map(|c| Arc::new(Pix { w: 1, h: 1, d: vec![c] })), ..Default::default() } }
+    #[test]
+    fn los_colores_siguen_a_la_cancion() {
+        let (mut c, t0) = (Cancion::default(), Instant::now());
+        let en = |s: u64| t0 + Duration::from_secs(s);
+        // sin música mandan los colores de siempre
+        assert_eq!(c.mirar(None, false, true, en(0)), None);
+        // una carátula roja tiñe de rojo
+        let roja = c.mirar(Some(&suena("una", Some(0xFFD02020), true)), false, true, en(1)).expect("con carátula hay colores");
+        assert!(roja.h1 < 15.0 || roja.h1 > 345.0, "{roja:?}");
+        // en pausa se quedan un rato y después se van
+        assert_eq!(c.mirar(Some(&suena("una", Some(0xFFD02020), false)), false, true, en(10)), Some(roja));
+        assert_eq!(c.mirar(Some(&suena("una", Some(0xFFD02020), false)), false, true, en(40)), None);
+        // la canción siguiente llega primero sin carátula: siguen los de la anterior unos segundos, no más
+        assert_eq!(c.mirar(Some(&suena("una", Some(0xFFD02020), true)), false, true, en(50)), Some(roja));
+        assert_eq!(c.mirar(Some(&suena("otra", None, true)), false, true, en(51)), Some(roja));
+        assert_eq!(c.mirar(Some(&suena("otra", None, true)), false, true, en(58)), None);
+        // y cuando llega su carátula, verde, mandan los suyos
+        let verde = c.mirar(Some(&suena("otra", Some(0xFF20B040), true)), false, true, en(59)).expect("llegó la carátula");
+        assert!((100.0..160.0).contains(&verde.h1), "{verde:?}");
+        // al elegir un color a mano esta canción deja de mandar; la siguiente vuelve a mandar
+        assert_eq!(c.mirar(Some(&suena("otra", Some(0xFF20B040), true)), true, true, en(60)), None);
+        assert_eq!(c.mirar(Some(&suena("otra", Some(0xFF20B040), true)), false, true, en(61)), None);
+        assert!(c.mirar(Some(&suena("tercera", Some(0xFF2040D0), true)), false, true, en(62)).is_some());
+        // con el efecto apagado, o jugando, nada
+        assert_eq!(c.mirar(Some(&suena("tercera", Some(0xFF2040D0), true)), false, false, en(63)), None);
+    }
 }

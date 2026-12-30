@@ -4,8 +4,8 @@ use serde_json::{json, Value};
 use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum K { Aurora, Vistas, Reflejos, Cascada, Paseo, Sonidos, Arranque, Voz, Avisos }
-pub const TODOS: [(K, &str, &str, bool); 9] = [
+pub enum K { Aurora, Vistas, Reflejos, Cascada, Paseo, Sonidos, Arranque, Voz, Avisos, Cancion, Compas, Tinte, Vivas }
+pub const TODOS: [(K, &str, &str, bool); 13] = [
     (K::Aurora, "aurora", "Fondo Aurora vivo", false),
     (K::Vistas, "vistas", "Miniaturas en vivo al pasar por la barra", true),
     (K::Reflejos, "reflejos", "Reflejos y animaciones", true),
@@ -15,9 +15,13 @@ pub const TODOS: [(K, &str, &str, bool); 9] = [
     (K::Arranque, "arranque", "Animación al iniciar", true),
     (K::Voz, "voz", "Vocecita de la mascota", true),
     (K::Avisos, "avisos", "Avisar cuando haya una versión nueva", true),
+    (K::Cancion, "cancion", "Colores según la canción que suena", true),
+    (K::Compas, "compas", "La música se mueve: onda, disco y barritas", true),
+    (K::Tinte, "tinte", "Carpetas del color del tema", true),
+    (K::Vivas, "vivas", "Las carpetas se abren y asoman lo que guardan", true),
 ];
 // 0 sin leer, 1 apagado, 2 encendido. El teclado lo consulta desde otro hilo.
-static V: [AtomicU8; 9] = [const { AtomicU8::new(0) }; 9];
+static V: [AtomicU8; 13] = [const { AtomicU8::new(0) }; 13];
 
 pub fn on(k: K) -> bool {
     let v = V[k as usize].load(Relaxed);
@@ -43,16 +47,20 @@ pub fn poner(k: K, si: bool) {
         K::Sonidos => if si { crate::sonidos::tocar(crate::sonidos::S::Aviso) },
         K::Arranque => if si { crate::arranque::mostrar() },
         K::Voz => if si { crate::sonidos::voz("¡Hola, hola!") },
+        // las carpetas ya dibujadas cambian de color
+        K::Tinte => crate::tema::renovar(),
         _ => {}
     }
 }
-/// Animaciones propias, si además Windows las tiene encendidas (Accesibilidad > Efectos visuales).
-pub fn mueve() -> bool {
+/// Hay ánimo de moverse: Windows tiene sus animaciones encendidas (Accesibilidad > Efectos visuales) y no hay juego.
+pub fn anima() -> bool {
     use windows::Win32::UI::WindowsAndMessaging::*;
     let mut b = windows::core::BOOL(1);
     unsafe { let _ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut b as *mut _ as *mut _), Default::default()); }
-    on(K::Reflejos) && b.as_bool() && !juego()
+    b.as_bool() && !juego()
 }
+/// Animaciones propias, si además Windows las tiene encendidas.
+pub fn mueve() -> bool { on(K::Reflejos) && anima() }
 pub fn iniciar() {
     if primera_vez() { crate::adornos::sin_tsuno(); guardar_todo(); }
     // una sola vez: quien viene de una versión vieja cambia la Tsuno quieta por la que camina y conversa
