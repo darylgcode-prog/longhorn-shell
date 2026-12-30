@@ -49,6 +49,7 @@ enum Z {
     Nueva, Renombrar, Eliminar, Cuad, Lista, Dos, Previa, Terminal, Vidrio, Extraer, Equipo, Papelera, Lugar(usize), Unidad(usize),
     Col(Col), Tarjeta(usize), Aceptar, Cancelar, Fondo, Entrada, Tapa,
     Red, UnidadRed, Llave(usize), /** detener la extracción */ NoExtraer,
+    /** la barra de desplazamiento de un panel */ Riel(usize), Orden, /** los botones que no cupieron */ Mas,
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Foco { Archivos, Buscar, Dir, Nombre }
@@ -69,10 +70,12 @@ struct Dialogo { campo: Campo, v: Vec<Entrada>, error: Option<String> }
 #[derive(Default)]
 struct Latido { fin: std::sync::atomic::AtomicBool, espera: std::sync::atomic::AtomicBool }
 const WM_LATIDO: u32 = WM_USER + 47;
+#[cfg(feature = "volcar")]
+const WM_PRUEBA_SOLTAR: u32 = WM_USER + 95;
 impl Drop for E { fn drop(&mut self) { self.parar(); } }
 
 /// Lo que hay que hacer sin tener tomado el estado (abre menús o reparte mensajes).
-enum Ef { Ver(Vec<(PathBuf, bool)>, usize), Abrir(PathBuf), Menu(Vec<Entrada>, bool), MenuFondo, Arrastrar(Vec<PathBuf>), Aviso(String), Presentar(Vec<(PathBuf, bool)>, usize), Props(PathBuf), PedirColor, PedirFoto, Cerrar, Papelera, Terminal(PathBuf), Eliminar(Vec<PathBuf>, bool), Pegar(PathBuf), Zip(PathBuf, PathBuf), Extraer(PathBuf), /** identificarse en un sitio de la red */ Conectar(String), /** la ventana de Windows para conectar (o desconectar) una unidad de red */ UnidadRed(bool), MenuRed(Entrada), /** pedir la contraseña de un comprimido para ver su lista */ Clave(PathBuf) }
+enum Ef { Ver(Vec<(PathBuf, bool)>, usize), Abrir(PathBuf), Menu(Vec<Entrada>, bool), MenuFondo, Arrastrar(Vec<PathBuf>), Aviso(String), Presentar(Vec<(PathBuf, bool)>, usize), Props(PathBuf), PedirColor, PedirFoto, Cerrar, Papelera, Terminal(PathBuf), Eliminar(Vec<PathBuf>, bool), Pegar(PathBuf), Zip(PathBuf, PathBuf), Extraer(PathBuf), /** identificarse en un sitio de la red */ Conectar(String), /** la ventana de Windows para conectar (o desconectar) una unidad de red */ UnidadRed(bool), MenuRed(Entrada), /** pedir la contraseña de un comprimido para ver su lista */ Clave(PathBuf), PropsDe(Vec<PathBuf>), MenuOrden, MenuMas }
 
 /// Avisan a la ventana que un hilo de comprimidos dejó algo dicho, o que la extracción avanzó.
 const WM_EXTRAE: u32 = WM_USER + 49;
@@ -85,6 +88,19 @@ enum Comp { Clave(PathBuf, Que, /** la que había no sirvió */ bool), Fin(std::
 static COMP: std::sync::Mutex<Vec<(isize, Comp)>> = std::sync::Mutex::new(Vec::new());
 fn avisar_comp(h: isize, c: Comp) { COMP.lock().unwrap().push((h, c)); unsafe { let _ = PostMessageW(Some(HWND(h as *mut _)), WM_EXTRAE, WPARAM(0), LPARAM(0)); } }
 
+/// Un botón de la barra: su texto, qué hace, si se puede usar y si está marcado. Sin texto es una separación.
+type Boton = (&'static str, Z, bool, bool);
+/// Las formas de ordenar, con el nombre con que se guardan.
+const ORDENES: [(&str, Col, &str); 4] = [("Nombre", Col::Nombre, "nombre"), ("Fecha", Col::Fecha, "fecha"), ("Tipo", Col::Tipo, "tipo"), ("Tamaño", Col::Tam, "tam")];
+/// Lo más natural para cada una: los nombres de la A a la Z; lo más nuevo y lo más grande, primero.
+fn de_menor(c: Col) -> bool { matches!(c, Col::Nombre | Col::Tipo) }
+/// El orden guardado («fecha no»: por fecha, de mayor a menor). Si no se entiende, por nombre.
+fn orden_guardado(t: Option<String>) -> (Col, bool) {
+    let t = t.unwrap_or_default();
+    let mut p = t.split_whitespace();
+    let c = p.next().and_then(|n| ORDENES.iter().find(|o| o.2 == n)).map_or(Col::Nombre, |o| o.1);
+    (c, match p.next() { Some("si") => true, Some("no") => false, _ => de_menor(c) })
+}
 /// Una fila del panel izquierdo tomada con el mouse para cambiarla de puesto.
 struct Mueve { z: Z, y0: f32, /** se movió lo bastante: es un arrastre y no un clic */ va: bool, /** el puesto donde quedaría */ a: usize }
 /// `x` cambiada al puesto `a` de la lista.
@@ -106,6 +122,7 @@ struct E {
     foco: Foco, dir: Campo, dlg: Option<Dialogo>, asp: Option<Aspecto>, previa: Option<(PathBuf, Option<Vec<String>>)>, unidades: Vec<Unidad>, lugares: Vec<Option<PathBuf>>,
     cuad: bool, col: Col, asc: bool, ocultos: bool, banda: Option<((f32, f32), Vec<bool>)>, baja: Option<(f32, f32, usize, bool)>, soltar: Option<(usize, Option<usize>)>,
     ef: Vec<Ef>, deshacer: Vec<Vec<(PathBuf, PathBuf)>>, animando: bool, tipeo: (String, u64), nc: Option<Z>, extrae: Option<Extrae>,
+    /** la barra de desplazamiento tomada con el mouse: panel y desde qué parte de ella */ riel: Option<(usize, f32)>, /** botones que no cupieron en la barra: están en «…» */ resto: RefCell<Vec<Boton>>,
     mueve: Option<Mueve>, orden_lug: Vec<u8>, orden_uni: Vec<String>, /** dónde quedaron dibujadas las filas: y de la primera de «Lugares», y de la primera unidad, alto de cada unidad y cuántas se ven */ lat: Cell<(f32, f32, f32, usize)>,
     pilas: bool, modo_pilas: u8, abanico: Option<pilas::Abanico>,
     pano: bool, banda_si: bool, llegada: std::time::Instant, tirar: Option<(f32, f32, bool)>,
@@ -198,6 +215,32 @@ impl Panel {
         self.meta = self.meta.clamp(0.0, m);
         self.desp = self.desp.clamp(0.0, m);
     }
+    /// La barra de desplazamiento: por dónde corre (lo que se puede pulsar) y dónde va. Nada si todo cabe.
+    fn riel(&self, cuad: bool) -> Option<(R, R)> {
+        let (l, al) = (self.lista(cuad), self.alto(cuad));
+        if al <= l.h { return None; }
+        let t = (l.h * l.h / al).max(30.0);
+        Some((r(l.x + l.w - 14.0, l.y + 1.0, 13.0, l.h - 2.0), r(l.x + l.w - 9.0, l.y + 4.0 + (l.h - t - 8.0) * self.desp / (al - l.h), 5.0, t)))
+    }
+    /// Lleva el borde de arriba de la barra a `y`, y la lista con ella.
+    fn llevar_riel(&mut self, y: f32, cuad: bool) {
+        let Some((_, b)) = self.riel(cuad) else { return };
+        let l = self.lista(cuad);
+        let f = ((y - l.y - 4.0) / (l.h - b.h - 8.0).max(1.0)).clamp(0.0, 1.0);
+        self.desp = f * (self.alto(cuad) - l.h);
+        self.meta = self.desp;
+    }
+    /// Cambia los resultados por otros más nuevos: lo elegido sigue elegido, sea uno o muchos.
+    fn recambiar(&mut self, mut v: Vec<Entrada>) {
+        let ruta = |i: Option<usize>| i.and_then(|i| self.ents.get(i)).map(|e| e.ruta.clone());
+        let (cur, ancla) = (ruta(self.cur), ruta(Some(self.ancla)));
+        let sel: std::collections::HashSet<&Path> = self.ents.iter().filter(|e| e.sel).map(|e| e.ruta.as_path()).collect();
+        for e in &mut v { e.sel = sel.contains(e.ruta.as_path()); }
+        let en = |r: Option<PathBuf>| r.and_then(|r| v.iter().position(|e| e.ruta == r));
+        self.cur = en(cur);
+        self.ancla = en(ancla).or(self.cur).unwrap_or(0);
+        self.ents = v;
+    }
     fn mostrar(&mut self, i: usize, cuad: bool) {
         let (a, q) = (self.lista(cuad), self.rect(i, cuad));
         let y = q.y + self.desp - a.y;
@@ -254,12 +297,13 @@ fn crear(v: Vec<Lugar>, act: usize) -> Result<()> {
         let h = CreateWindowExW(WS_EX_APPWINDOW, w!("LonghornExplorador"), w!("Explorador"), WS_POPUP | WS_THICKFRAME | WS_CAPTION | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_CLIPCHILDREN,
             (90.0 * s) as i32, (60.0 * s) as i32, (1120.0 * s) as i32, (720.0 * s) as i32, None, None, None, None)?;
         let n = v.len();
+        let orden = orden_guardado(leer("orden.txt"));
         let mut e = E {
             h, s, w: 0.0, a: 0.0, pest: v.into_iter().map(|l| Pestana { p: vec![Panel::nuevo(l)], foco: 0 }).collect(), act: act.min(n - 1), zonas: vec![], sobre: None, sobre_i: None, asomo: Default::default(), raton: (-1.0, -1.0),
             foco: Foco::Archivos, dir: Default::default(), dlg: None, asp: None, previa: None, unidades: vec![], lugares: LUGARES.iter().map(|l| conocida(&l.1)).collect(),
-            cuad: leer("vista.txt").as_deref() != Some("lista"), pano: leer("vista.txt").as_deref() == Some("pano"), pilas: leer("vista.txt").as_deref() == Some("pilas"), modo_pilas: leer("pilas.txt").and_then(|t| pilas::MODOS.iter().position(|m| m.1 == t)).unwrap_or(0) as u8, abanico: None, banda_si: leer("franja.txt").as_deref() != Some("no"), llegada: std::time::Instant::now(), tirar: None, cine: None, puesto: None, todo: Cell::new(true), mio: Cell::new(false), aparte: false, paredes: vec![], lienzo: None, latido: None, reloj: std::time::Instant::now(), col: Col::Nombre, asc: true, ocultos: false, banda: None, baja: None, soltar: None,
+            cuad: leer("vista.txt").as_deref() != Some("lista"), pano: leer("vista.txt").as_deref() == Some("pano"), pilas: leer("vista.txt").as_deref() == Some("pilas"), modo_pilas: leer("pilas.txt").and_then(|t| pilas::MODOS.iter().position(|m| m.1 == t)).unwrap_or(0) as u8, abanico: None, banda_si: leer("franja.txt").as_deref() != Some("no"), llegada: std::time::Instant::now(), tirar: None, cine: None, puesto: None, todo: Cell::new(true), mio: Cell::new(false), aparte: false, paredes: vec![], lienzo: None, latido: None, reloj: std::time::Instant::now(), col: orden.0, asc: orden.1, ocultos: false, banda: None, baja: None, soltar: None,
             ef: vec![], deshacer: vec![], animando: false, tipeo: Default::default(), nc: None, extrae: None,
-            mueve: None, orden_lug: orden_lugares(leer("lateral.txt")), orden_uni: leer("unidades.txt").map(|t| t.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect()).unwrap_or_default(), lat: Cell::new((0.0, 0.0, 30.0, 0)),
+            riel: None, resto: Default::default(), mueve: None, orden_lug: orden_lugares(leer("lateral.txt")), orden_uni: leer("unidades.txt").map(|t| t.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect()).unwrap_or_default(), lat: Cell::new((0.0, 0.0, 30.0, 0)),
         };
         e.leer_unidades();
         for t in &mut e.pest { for p in &mut t.p { p.cargar(h, false); } }
@@ -304,6 +348,7 @@ fn soltar_en(h: HWND, p: POINT, fin: bool) -> Option<PathBuf> {
     let (x, y) = (q.x as f32 / e.s, q.y as f32 / e.s);
     let mut dest = None;
     let mut marca = None;
+    let mut lado = None;
     let cuad = e.cuad;
     if e.previa.is_none() && !e.modal() {
         for (k, pa) in e.pest[e.act].p.iter().enumerate() {
@@ -311,7 +356,10 @@ fn soltar_en(h: HWND, p: POINT, fin: bool) -> Option<PathBuf> {
             if let Some(i) = (if e.pano_en(pa) || e.pilas_en(pa) { None } else { pa.en(x, y, cuad) }).filter(|i| pa.ents[*i].dir && !pa.ents[*i].zip) { dest = Some(pa.ents[i].ruta.clone()); marca = Some((k, Some(i))); }
             else { dest = pa.lugar.dir().cloned(); marca = dest.as_ref().map(|_| (k, None)); }
         }
-        match e.zonas.iter().rev().find(|z| z.0.contiene(x, y)).map(|z| z.1) {
+        let z = e.zona(x, y);
+        lado = z.filter(|z| matches!(z, Z::Lugar(_) | Z::Unidad(_) | Z::Tarjeta(_) | Z::Papelera));
+        match z {
+            Some(Z::Papelera) => dest = Some(ops::PAPELERA.into()),
             Some(Z::Lugar(i)) => dest = e.lugares[i].clone(),
             Some(Z::Unidad(i) | Z::Tarjeta(i)) => dest = e.unidades.get(i).map(|u| u.ruta.clone()),
             Some(Z::Pest(i)) => dest = e.pest[i].p[0].lugar.dir().cloned(),
@@ -319,7 +367,9 @@ fn soltar_en(h: HWND, p: POINT, fin: bool) -> Option<PathBuf> {
         }
     }
     let nueva = if fin { None } else { marca };
-    if nueva != e.soltar { e.soltar = nueva; e.pintar(); }
+    // la fila del panel izquierdo donde caería se enciende
+    let lado = if fin { None } else { lado };
+    if nueva != e.soltar || lado != e.sobre { e.soltar = nueva; e.sobre = lado; e.pintar(); }
     dest
 }
 
@@ -549,7 +599,13 @@ impl E {
                 self.deshacer.push(v);
                 self.dlg = None;
                 self.foco = Foco::Archivos;
-                self.pm().tras = t;
+                let ult = self.deshacer.last().unwrap();
+                let p = &mut self.pest[self.act];
+                let p = &mut p.p[p.foco];
+                if p.busq.vacio() { p.tras = t; } else {
+                    // en los resultados puede haber otro con el mismo nombre: se cambia justo el que se renombró
+                    for (a, b) in ult { for e in p.ents.iter_mut().filter(|e| e.ruta == *a) { e.mudar(b.clone()); } }
+                }
             }
             Err(e) => d.error = Some(e),
         }
@@ -676,10 +732,7 @@ impl E {
                 Dato::Hallados(v, fin, n) => {
                     let mut v = p.filtrar(v);
                     ordenar(&mut v, col, asc);
-                    let cur = p.cur.and_then(|i| p.ents.get(i)).map(|e| e.ruta.clone());
-                    p.cur = cur.and_then(|c| v.iter().position(|e| e.ruta == c));
-                    if let Some(i) = p.cur { v[i].sel = true; }
-                    p.ents = v;
+                    p.recambiar(v);
                     p.cargando = !fin;
                     p.revisados = n;
                     p.limitar(cuad);
@@ -687,6 +740,39 @@ impl E {
             }
             return;
         } }
+    }
+    /// Ordena todo por esa columna y lo recuerda para la próxima vez.
+    fn ordenar_por(&mut self, c: Col, asc: bool) {
+        (self.col, self.asc) = (c, asc);
+        let n = ORDENES.iter().find(|o| o.1 == c).map_or("nombre", |o| o.2);
+        guardar("orden.txt", &format!("{n} {}", if asc { "si" } else { "no" }));
+        self.reordenar();
+        let cuad = self.cuad;
+        let p = self.pm();
+        // sin nada elegido se vuelve al principio, donde quedó lo primero del nuevo orden
+        match p.cur { Some(i) => p.mostrar(i, cuad), None => p.meta = 0.0 }
+        self.animar();
+    }
+    /// Las opciones de «Ordenar por», con lo que está puesto ahora.
+    fn ordenes(&self, dentro: bool) -> Vec<(&'static str, bool, bool, bool)> {
+        let mut v: Vec<_> = ORDENES.iter().map(|o| (o.0, true, self.col == o.1, dentro)).collect();
+        v.extend([("", false, false, dentro), ("De menor a mayor", true, self.asc, dentro), ("De mayor a menor", true, !self.asc, dentro)]);
+        v
+    }
+    fn elegir_orden(&mut self, t: &str) {
+        match t {
+            "De menor a mayor" => self.ordenar_por(self.col, true),
+            "De mayor a menor" => self.ordenar_por(self.col, false),
+            _ => if let Some(o) = ORDENES.iter().find(|o| o.0 == t) { self.ordenar_por(o.1, de_menor(o.1)) },
+        }
+    }
+    /// Las propiedades de lo elegido; sin nada elegido, las de la carpeta que se está viendo.
+    fn propiedades(&mut self) {
+        let p = self.p();
+        // en Pilas los archivos no están a la vista
+        let mut v = if self.pilas_en(p) { vec![] } else { p.rutas_sel() };
+        if v.is_empty() { v.extend(match &p.lugar { Lugar::Zip(z, _) => Some(z.clone()), l => l.dir().cloned() }); }
+        if !v.is_empty() { self.ef.push(Ef::PropsDe(v)); }
     }
     fn reordenar(&mut self) {
         let (c, a) = (self.col, self.asc);
@@ -696,6 +782,7 @@ impl E {
             ordenar(&mut p.todas, c, a);
             p.pano.sucio = true;
             p.cur = cur.and_then(|r| p.ents.iter().position(|e| e.ruta == r));
+            p.ancla = p.cur.unwrap_or(0);
         } }
     }
     fn migas(&self) -> Vec<Lugar> {
@@ -757,7 +844,10 @@ impl E {
             Z::Papelera => self.ef.push(Ef::Papelera),
             Z::Lugar(i) => if let Some(p) = self.lugares[i].clone() { self.ir(Lugar::Dir(p)) },
             Z::Unidad(i) | Z::Tarjeta(i) => if let Some(u) = self.unidades.get(i) { let u = u.ruta.clone(); self.ir(Lugar::Dir(u)) },
-            Z::Col(c) => { if self.col == c { self.asc ^= true } else { self.col = c; self.asc = c == Col::Nombre || c == Col::Tipo; } self.reordenar(); }
+            Z::Col(c) => { let a = if self.col == c { !self.asc } else { de_menor(c) }; self.ordenar_por(c, a); }
+            Z::Orden => self.ef.push(Ef::MenuOrden),
+            Z::Mas => self.ef.push(Ef::MenuMas),
+            Z::Riel(_) => {}
             Z::Aceptar => self.aceptar(),
             Z::EPropio => self.ef.push(Ef::PedirColor),
             Z::EFoto(2) => self.ef.push(Ef::PedirFoto),
@@ -793,7 +883,7 @@ impl E {
             match k { VK_RETURN => self.aceptar(), VK_ESCAPE => self.accion(Z::Cancelar), _ => { let d = self.dlg.as_mut().unwrap(); d.error = None; return d.campo.tecla(k, ctrl, may); } }
             return true;
         }
-        if alt { match k { VK_LEFT => self.historia(-1), VK_RIGHT => self.historia(1), VK_UP => if let Some(l) = self.p().lugar.padre() { self.ir(l) }, VK_D => self.accion(Z::Barra), VK_F4 => self.ef.push(Ef::Cerrar), VK_RETURN => {}, _ => return false } return true; }
+        if alt { match k { VK_LEFT => self.historia(-1), VK_RIGHT => self.historia(1), VK_UP => if let Some(l) = self.p().lugar.padre() { self.ir(l) }, VK_D => self.accion(Z::Barra), VK_F4 => self.ef.push(Ef::Cerrar), VK_RETURN => if self.foco == Foco::Archivos { self.propiedades() }, _ => return false } return true; }
         if ctrl { match k {
             VK_T => { self.accion(Z::MasPest); return true; }
             VK_W => { self.cerrar_pest(self.act); return true; }
@@ -896,6 +986,16 @@ fn ejecutar(h: HWND) {
                 Ef::Ver(v, i) => crate::visor::abrir_lista(v, i),
                 Ef::Presentar(v, i) => crate::visor::presentar(v, i),
                 Ef::Props(d) => ops::propiedades(h, &d),
+                Ef::PropsDe(v) => ops::propiedades_de(h, &v),
+                Ef::MenuOrden => {
+                    let v = e.borrow().ordenes(false);
+                    if let Some(i) = ops::menu_marcas(h, &v) { let mut e = e.borrow_mut(); e.elegir_orden(v[i].0); e.pintar(); }
+                }
+                Ef::MenuMas => {
+                    let v = e.borrow().resto.borrow().clone();
+                    let m: Vec<_> = v.iter().map(|b| (b.0, b.2, b.3, false)).collect();
+                    if let Some(i) = ops::menu_marcas(h, &m) { let mut e = e.borrow_mut(); e.accion(v[i].1); e.pintar(); }
+                }
                 Ef::PedirColor => {
                     let a = e.borrow().asp.as_ref().and_then(|a| a.e.color).unwrap_or(estilo::COLORES[0]);
                     if let Some(c) = pedir_color(h, a) { let mut e = e.borrow_mut(); if let Some(a) = &mut e.asp { a.e.color = Some(c); } e.pintar(); }
@@ -978,6 +1078,7 @@ fn ejecutar(h: HWND) {
                     match o {
                         ops::Eleccion::Renombrar => e.renombrar(),
                         ops::Eleccion::Navegar => e.ir(Lugar::Dir(rutas[0].clone())),
+                        ops::Eleccion::Eliminar => e.ef.push(Ef::Eliminar(rutas, false)),
                         ops::Eleccion::Extra(i) => match ex[i] {
                             "Abrir en pestaña nueva" => e.pestana(Lugar::Dir(rutas[0].clone()), false),
                             t if t.starts_with("Personalizar") => e.personalizar(rutas),
@@ -992,18 +1093,22 @@ fn ejecutar(h: HWND) {
                 Ef::MenuFondo => {
                     let (d, zip) = { let e = e.borrow(); (e.p().lugar.dir().cloned(), matches!(e.p().lugar, Lugar::Zip(..))) };
                     let s = d.is_some();
-                    let n = ops::menu_simple(h, &[("Nueva carpeta", s), ("Nuevo documento de texto", s), ("", false), ("Pegar", s), ("Abrir terminal aquí", s), ("Mostrar u ocultar archivos ocultos", true), ("Extraer todo", zip), ("", false), ("Propiedades", s), ("Mostrar u ocultar la franja de tareas", true), ("Personalizar esta carpeta…", d.as_ref().is_some_and(|d| d.parent().is_some()))]);
+                    let mut v = vec![("Nueva carpeta", s, false, false), ("Nuevo documento de texto", s, false, false), ("", false, false, false), ("Pegar", s, false, false), ("Ordenar por", true, false, false)];
+                    v.extend(e.borrow().ordenes(true));
+                    v.extend([("Abrir terminal aquí", s), ("Mostrar u ocultar archivos ocultos", true), ("Extraer todo", zip), ("", false), ("Mostrar u ocultar la franja de tareas", true), ("Personalizar esta carpeta…", d.as_ref().is_some_and(|d| d.parent().is_some())), ("Propiedades", s || zip)].map(|(t, a)| (t, a, false, false)));
+                    let Some(n) = ops::menu_marcas(h, &v) else { continue };
                     let mut e = e.borrow_mut();
-                    match (n, d) {
-                        (Some(0), _) => e.nueva(),
-                        (Some(1), Some(d)) => { let p = libre(&d.join("Nuevo documento.txt"), false); match std::fs::File::create_new(&p) { Ok(_) => e.pm().tras = p.file_name().map(|n| n.to_string_lossy().into_owned()), Err(x) => e.ef.push(Ef::Aviso(format!("No se pudo crear:\n{x}"))) } }
-                        (Some(3), Some(d)) => e.ef.push(Ef::Pegar(d)),
-                        (Some(4), _) => e.accion(Z::Terminal),
-                        (Some(5), _) => { e.teclado(VK_H, true, false, false); }
-                        (Some(6), _) => e.accion(Z::Extraer),
-                        (Some(9), _) => { e.accion(Z::Franja); e.llegada = std::time::Instant::now(); e.animar(); }
-                        (Some(10), Some(d)) => e.personalizar(vec![d]),
-                        (Some(8), Some(d)) => { drop(e); ops::propiedades(h, &d); }
+                    match (v[n].0, d) {
+                        ("Nueva carpeta", _) => e.nueva(),
+                        ("Nuevo documento de texto", Some(d)) => { let p = libre(&d.join("Nuevo documento.txt"), false); match std::fs::File::create_new(&p) { Ok(_) => e.pm().tras = p.file_name().map(|n| n.to_string_lossy().into_owned()), Err(x) => e.ef.push(Ef::Aviso(format!("No se pudo crear:\n{x}"))) } }
+                        ("Pegar", Some(d)) => e.ef.push(Ef::Pegar(d)),
+                        ("Abrir terminal aquí", _) => e.accion(Z::Terminal),
+                        ("Mostrar u ocultar archivos ocultos", _) => { e.teclado(VK_H, true, false, false); }
+                        ("Extraer todo", _) => e.accion(Z::Extraer),
+                        ("Mostrar u ocultar la franja de tareas", _) => { e.accion(Z::Franja); e.llegada = std::time::Instant::now(); e.animar(); }
+                        ("Personalizar esta carpeta…", Some(d)) => e.personalizar(vec![d]),
+                        ("Propiedades", _) => e.propiedades(),
+                        (t, _) if v[n].3 => e.elegir_orden(t),
                         _ => {}
                     }
                 }
@@ -1094,6 +1199,75 @@ pub fn tecla(m: &MSG) -> bool {
     r
 }
 
+/// Lo que ocupa el botón «…».
+const MAS: f32 = 34.0;
+/// Cuántos botones caben en `ancho`. Si no caben todos, se deja lugar para «…».
+fn caben(an: &[f32], ancho: f32) -> usize {
+    if an.iter().sum::<f32>() <= ancho { return an.len(); }
+    let mut x = MAS;
+    an.iter().take_while(|a| { x += **a; x <= ancho }).count()
+}
+
+#[cfg(test)]
+mod pruebas_vista {
+    use super::*;
+    fn una(p: &str) -> Entrada { let mut e = Entrada::default(); e.mudar(p.into()); e }
+    fn panel(n: usize) -> Panel {
+        let mut p = Panel::nuevo(Lugar::Dir("C:\\x".into()));
+        p.area = r(200.0, 100.0, 600.0, 400.0);
+        p.ents = (0..n).map(|i| una(&format!("C:\\x\\{i}.txt"))).collect();
+        p
+    }
+    #[test]
+    fn la_barra_lleva_la_lista_de_punta_a_punta() {
+        assert!(panel(3).riel(false).is_none(), "si todo cabe no hay barra");
+        for cuad in [false, true] {
+            let mut p = panel(500);
+            let (via, b) = p.riel(cuad).unwrap();
+            assert!(b.x >= via.x && b.x + b.w <= via.x + via.w && b.h >= 30.0);
+            // arrastrada hasta abajo muestra lo último, y la barra queda donde se la dejó
+            p.llevar_riel(9000.0, cuad);
+            let l = p.lista(cuad);
+            assert!((p.desp - (p.alto(cuad) - l.h)).abs() < 0.01 && p.meta == p.desp);
+            assert!(p.visibles(cuad).contains(&499));
+            let medio = l.y + l.h / 2.0;
+            p.llevar_riel(medio, cuad);
+            assert!((p.riel(cuad).unwrap().1.y - medio).abs() < 0.5);
+            p.llevar_riel(-50.0, cuad);
+            assert_eq!(p.desp, 0.0);
+        }
+    }
+    #[test]
+    fn lo_elegido_no_se_pierde_al_llegar_mas_resultados() {
+        let mut p = panel(6);
+        for i in [1, 3, 4] { p.elegir(i, true, false); }
+        // llegan otros antes y el 3 ya no está
+        let mut v = std::mem::take(&mut panel(6).ents);
+        v.remove(3);
+        v.insert(0, una("C:\\x\\nuevo"));
+        p.recambiar(v);
+        assert_eq!(p.sel().iter().map(|e| e.nombre.as_str()).collect::<Vec<_>>(), ["1.txt", "4.txt"]);
+        assert_eq!((p.cur, p.ancla), (Some(4), 4));
+        assert_eq!(p.ents[4].nombre, "4.txt");
+    }
+    #[test]
+    fn los_botones_que_no_caben_van_al_menu() {
+        let an = [100.0, 80.0, 10.0, 90.0];
+        assert_eq!(caben(&an, 280.0), 4);
+        assert_eq!(caben(&an, 279.0), 3);
+        assert_eq!(caben(&an, 220.0), 2);
+        assert_eq!(caben(&an, 60.0), 0);
+        assert_eq!(caben(&[], 60.0), 0);
+    }
+    #[test]
+    fn el_orden_se_recuerda() {
+        assert_eq!(orden_guardado(None), (Col::Nombre, true));
+        assert_eq!(orden_guardado(Some("fecha no".into())), (Col::Fecha, false));
+        assert_eq!(orden_guardado(Some("fecha si".into())), (Col::Fecha, true));
+        assert_eq!(orden_guardado(Some("tam".into())), (Col::Tam, false));
+        assert_eq!(orden_guardado(Some("cualquier cosa".into())), (Col::Nombre, true));
+    }
+}
 #[cfg(test)]
 mod pruebas_red {
     use super::*;

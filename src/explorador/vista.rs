@@ -250,29 +250,43 @@ impl E {
         p.busq.dibujar(g, r(b.x + 34.0, b.y + 2.0, b.w - 62.0, b.h - 4.0), 13.0, self.foco == Foco::Buscar, &pista);
         if !p.busq.vacio() { let a = r(b.x + b.w - 28.0, b.y + 7.0, 20.0, 20.0); if self.sobre == Some(Z::BorrarBusq) { g.redondo(a, 10.0, 0x70FFFFFF, 0x40FFFFFF); } equis(g, a.x + 10.0, a.y + 10.0, 3.6, 0xFFFFFFFF, 1.4); z.push((a, Z::BorrarBusq)); }
     }
-    fn herramientas(&self, g: &G, w: f32, z: &mut Vec<(R, Z)>) {
-        let y = TIT + NAV;
+    /// Los botones de la barra según lo que se está viendo.
+    fn botones(&self) -> Vec<super::Boton> {
         let p = self.p();
         let n = p.ents.iter().filter(|e| e.sel).count();
-        let dir = p.lugar.dir().is_some();
-        let mut x = LAT;
-        let dos = self.t().p.len() == 2;
-        let mut v: Vec<(&str, Z, bool, bool)> = vec![];
+        let mut v: Vec<super::Boton> = vec![];
         if p.grupo.is_some() { v.extend([("‹ Volver a las pilas", Z::PVolver, true, true), ("", Z::Tapa, false, false)]); }
         let en_red = matches!(p.lugar, Lugar::Red(_));
         if matches!(p.lugar, Lugar::Zip(..)) { v.push(("Extraer todo", Z::Extraer, true, false)); } else if en_red { v.push(("Conectar unidad de red…", Z::UnidadRed, true, false)); } else {
-            v.extend([("Nueva carpeta", Z::Nueva, dir && p.busq.vacio(), false), ("Renombrar", Z::Renombrar, n > 0, false), ("Eliminar", Z::Eliminar, n > 0, false)]);
+            v.extend([("Nueva carpeta", Z::Nueva, p.lugar.dir().is_some() && p.busq.vacio(), false), ("Renombrar", Z::Renombrar, n > 0, false), ("Eliminar", Z::Eliminar, n > 0, false)]);
         }
-        v.extend([("", Z::Tapa, false, false), ("Cuadrícula", Z::Cuad, true, self.cuad && !self.pano_en(p) && !self.pilas_en(p)), ("Detalles", Z::Lista, true, !self.cuad && !self.pano_en(p)), ("Pilas", Z::Pilas, p.lugar != Lugar::Equipo && !en_red, self.pilas_en(p)), ("Panorama", Z::Pano, p.hay_pano(), self.pano_en(p)), ("", Z::Tapa, false, false), ("Dos paneles", Z::Dos, true, dos), ("Vista previa", Z::Previa, p.cur.is_some(), self.previa.is_some()), ("Terminal", Z::Terminal, true, false)]);
-        for (t, q, vivo, marcado) in v {
-            if t.is_empty() { g.rect(r(x + 4.0, y + 8.0, 1.0, HER - 18.0), 0x50CBEBFF); x += 10.0; continue; }
-            let a = r(x, y + 2.0, g.ancho(t, 12.5, false) + 18.0, HER - 8.0);
-            if a.x + a.w > w - if self.banda_si { 90.0 } else { 120.0 } { break; }
+        v.extend([("", Z::Tapa, false, false), ("Cuadrícula", Z::Cuad, true, self.cuad && !self.pano_en(p) && !self.pilas_en(p)), ("Detalles", Z::Lista, true, !self.cuad && !self.pano_en(p)), ("Pilas", Z::Pilas, p.lugar != Lugar::Equipo && !en_red, self.pilas_en(p)), ("Panorama", Z::Pano, p.hay_pano(), self.pano_en(p)), ("Ordenar", Z::Orden, !p.ents.is_empty() && !self.pilas_en(p), false),
+            ("", Z::Tapa, false, false), ("Dos paneles", Z::Dos, true, self.t().p.len() == 2), ("Vista previa", Z::Previa, p.cur.is_some(), self.previa.is_some()), ("Terminal", Z::Terminal, true, false)]);
+        v
+    }
+    fn herramientas(&self, g: &G, w: f32, z: &mut Vec<(R, Z)>) {
+        let y = TIT + NAV;
+        let mut x = LAT;
+        let v = self.botones();
+        let an: Vec<f32> = v.iter().map(|b| if b.0.is_empty() { 10.0 } else { g.ancho(b.0, 12.5, false) + 20.0 }).collect();
+        let n = caben(&an, w - if self.banda_si { 88.0 } else { 118.0 } - LAT);
+        for (&(t, q, vivo, marcado), an) in v[..n].iter().zip(&an) {
+            if t.is_empty() { g.rect(r(x + 4.0, y + 8.0, 1.0, HER - 18.0), 0x50CBEBFF); x += an; continue; }
+            let a = r(x, y + 2.0, an - 2.0, HER - 8.0);
             if vivo && self.sobre == Some(q) { pildora(g, a, 8.0, true); } else if marcado { pildora(g, a, 8.0, false); }
             g.texto_v(t, a, 12.5, if vivo { 0xFFF2FAFF } else { 0x60E4F2FC }, false, Al::Cen);
             if vivo { z.push((a, q)); }
-            x += a.w + 2.0;
+            x += an;
         }
+        // los que no caben no desaparecen: quedan en este menú
+        let resto: Vec<super::Boton> = v[n..].iter().skip_while(|b| b.0.is_empty()).copied().collect();
+        if !resto.is_empty() {
+            let a = r(x, y + 2.0, MAS - 2.0, HER - 8.0);
+            if self.sobre == Some(Z::Mas) { pildora(g, a, 8.0, true); }
+            for i in 0..3 { g.elipse(r(a.x + a.w / 2.0 - 8.5 + i as f32 * 7.0, a.y + a.h / 2.0 - 1.5, 3.0, 3.0), 0xFFF2FAFF, 0xFFF2FAFF); }
+            z.push((a, Z::Mas));
+        }
+        *self.resto.borrow_mut() = resto;
         // con la franja escondida queda esta flecha para traerla de vuelta
         if !self.banda_si {
             let a = r(w - 116.0, y + 2.0, 28.0, HER - 8.0);
@@ -464,11 +478,16 @@ impl E {
             g.borde(b, 1.0, 0xC08FD8FF);
         }
         g.recorte(None);
-        let al = p.alto(cuad);
-        if al > l.h {
-            let t = (l.h * l.h / al).max(30.0);
-            g.redondo(r(l.x + l.w - 9.0, l.y + 4.0 + (l.h - t - 8.0) * p.desp / (al - l.h), 5.0, t), 2.5, 0xA08FD8FF, 0x80519BC8);
-        }
+        self.riel(g, k, z);
+    }
+    pub(super) fn riel(&self, g: &G, k: usize, z: &mut Vec<(R, Z)>) {
+        let Some((via, b)) = self.t().p[k].riel(self.cuad) else { return };
+        // se ensancha al acercarse, para tomarla con facilidad
+        if self.sobre == Some(Z::Riel(k)) || self.riel.is_some_and(|q| q.0 == k) {
+            g.redondo(r(b.x - 2.0, via.y + 3.0, 9.0, via.h - 6.0), 4.5, 0x28BFE4FF, 0x28BFE4FF);
+            g.redondo(r(b.x - 2.0, b.y, 9.0, b.h), 4.5, 0xE8B5E6FF, 0xD05CC2FF);
+        } else { g.redondo(b, 2.5, 0xA08FD8FF, 0x80519BC8); }
+        z.push((via, Z::Riel(k)));
     }
     fn equipo(&self, g: &G, a: R, z: &mut Vec<(R, Z)>) {
         g.texto_v("Unidades", r(a.x + 20.0, a.y + 12.0, 200.0, 26.0), 17.0, 0xFFFFFFFF, false, Al::Izq);
@@ -941,6 +960,12 @@ pub(super) unsafe extern "system" fn wp(h: HWND, m: u32, w: WPARAM, l: LPARAM) -
                     if !v.is_empty() { e.ef.push(Ef::Arrastrar(v)); }
                 }
             }
+            if let Some((k, agarre)) = e.riel {
+                let (a, c) = (e.act, e.cuad);
+                if let Some(p) = e.pest[a].p.get_mut(k) { p.llevar_riel(y - agarre, c); }
+                e.pintar();
+                return LRESULT(0);
+            }
             if let Some((x0, m0, linea)) = e.tirar {
                 let p = e.pm();
                 if linea { p.ir_linea(x); } else { p.pano.meta = m0; let d = (x0 - x) * p.paso_pano(); p.rodar(d); }
@@ -981,6 +1006,20 @@ pub(super) unsafe extern "system" fn wp(h: HWND, m: u32, w: WPARAM, l: LPARAM) -
             if let (Some(q @ (Z::Lugar(_) | Z::Papelera | Z::Unidad(_))), true) = (z, m == WM_LBUTTONDOWN && !e.modal() && e.previa.is_none()) {
                 // puede ser un clic o el comienzo de un arrastre para cambiarla de puesto: se sabe al mover o al soltar
                 e.mueve = Some(Mueve { z: q, y0: y, va: false, a: 0 });
+                e.pintar();
+                drop(e);
+                SetCapture(h);
+                return LRESULT(0);
+            }
+            if let (Some(Z::Riel(k)), true) = (z, m == WM_LBUTTONDOWN) {
+                let (a, c) = (e.act, e.cuad);
+                e.pest[a].foco = k;
+                let Some((_, b)) = e.t().p[k].riel(c) else { return LRESULT(0) };
+                // pulsar fuera de la barra la trae hasta ahí, y se sigue arrastrando desde su mitad
+                let agarre = if y >= b.y && y <= b.y + b.h { y - b.y } else { b.h / 2.0 };
+                e.pm().llevar_riel(y - agarre, c);
+                e.riel = Some((k, agarre));
+                e.titular();
                 e.pintar();
                 drop(e);
                 SetCapture(h);
@@ -1035,7 +1074,7 @@ pub(super) unsafe extern "system" fn wp(h: HWND, m: u32, w: WPARAM, l: LPARAM) -
                 let Some(otra) = tomar() else { return LRESULT(0) };
                 e = otra;
             }
-            if e.banda.take().is_some() | e.tirar.take().is_some() { drop(e); let _ = ReleaseCapture(); if let Some(e) = tomar() { e.pintar(); } return LRESULT(0); }
+            if e.banda.take().is_some() | e.tirar.take().is_some() | e.riel.take().is_some() { drop(e); let _ = ReleaseCapture(); if let Some(e) = tomar() { e.pintar(); } return LRESULT(0); }
             if let Some((_, _, i, true)) = e.baja.take() { e.pm().elegir(i, false, false); }
             else if let Some(z) = e.zona(x, y) { if !(z == Z::Buscar || (z == Z::Barra && e.foco == Foco::Dir)) { e.accion(z); } }
             e.pintar();
@@ -1140,8 +1179,11 @@ pub(super) unsafe extern "system" fn wp(h: HWND, m: u32, w: WPARAM, l: LPARAM) -
         WM_DEVICECHANGE => if let Some(mut e) = tomar() { e.leer_unidades(); e.pintar(); },
         crate::vecindad::WM_RED => if let Some(mut e) = tomar() { e.leer_unidades(); e.pintar(); },
         super::WM_EXTRAE => super::atender_comp(h),
+        // solo para pruebas: qué haría la ventana si se soltara un archivo en ese punto (1: carpeta, 2: Papelera)
+        #[cfg(feature = "volcar")]
+        super::WM_PRUEBA_SOLTAR => { let s = tomar().map_or(1.0, |e| e.s); let (x, y) = raton(l, s); let mut p = POINT { x: (x * s) as i32, y: (y * s) as i32 }; let _ = windows::Win32::Graphics::Gdi::ClientToScreen(h, &mut p); return LRESULT(match super::soltar_en(h, p, false) { Some(d) if ops::es_papelera(&d) => 2, Some(_) => 1, None => 0 }); }
         // otra ventana se quedó con el mouse a medio arrastre: la fila vuelve a su puesto
-        WM_CAPTURECHANGED => if let Some(mut e) = tomar() { if e.mueve.take().is_some() { e.pintar(); } },
+        WM_CAPTURECHANGED => if let Some(mut e) = tomar() { if e.mueve.take().is_some() | e.riel.take().is_some() { e.pintar(); } },
         WM_CLOSE => {
             // cerrar a media extracción la dejaría por la mitad
             let extrae = tomar().is_some_and(|e| e.extrae.is_some());

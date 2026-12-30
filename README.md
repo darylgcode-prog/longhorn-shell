@@ -81,7 +81,7 @@ Programas propios, con el diseño de Longhorn, en lugar de los de Windows:
 
 - **Ejecutar:** Win+R o Inicio > «Ejecutar…». Acepta lo mismo que el de Windows (programas, carpetas, direcciones, `%APPDATA%`…), recuerda lo último que se escribió y avisa ahí mismo si no encuentra algo. Con la flecha abajo se recorren los anteriores. En Configuración > Escritorio y barra se devuelve Win+R al de Windows.
 - **Calculadora Longhorn:** en la lista de programas de Inicio. Las cuatro operaciones, porcentaje, raíz, cuadrado y memoria; se usa con el mouse o con el teclado.
-- **Bloc de notas Longhorn:** en la lista de programas de Inicio. Abre y guarda archivos de texto respetando su codificación, con deshacer, buscar, ajuste de línea y tamaño de letra.
+- **Bloc de notas Longhorn:** en la lista de programas de Inicio. Abre y guarda archivos de texto respetando su codificación, con deshacer, buscar, ajuste de línea y tamaño de letra. **Imprime** con Archivo > «Imprimir…» o Ctrl+P: la impresora, las copias y las páginas se eligen en la ventana de Windows (si marcaste un trozo, se puede imprimir solo eso). Sale con la letra del tamaño que se ve en la pantalla, el nombre del archivo arriba y el número de página abajo.
 - **Buscar:** Inicio > «Buscar», o clic derecho en Tsuno > «Buscar un archivo…». Encuentra archivos y carpetas por una parte del nombre mientras escribes; se elige el tipo (documentos, imágenes, música y videos, carpetas, programas) y dónde (tus cosas, Escritorio, Documentos, Descargas o todo el equipo). Tsuno va contando cómo le va. Doble clic o Enter abre; Ctrl+Enter abre la carpeta donde está; el clic derecho trae el menú de Windows. Un clic en el título de una columna ordena. Busca por nombre, no dentro de los archivos, y no mira carpetas ocultas ni del sistema.
 - **Reproductor Longhorn:** en la lista de programas de Inicio. No abre archivos: muestra y maneja lo que ya esté sonando en Spotify, en el navegador o en cualquier programa que avise a Windows de su música. Carátula, título, avance (se puede saltar a otra parte de la canción si el programa lo permite), anterior, pausa, siguiente y el volumen del equipo. Trae cuatro pieles propias al estilo de los reproductores de la época de XP (Laguna, Plata, Oliva y Vidrio), que se cambian con «Piel» o con el clic derecho, y un alfiler para dejarlo siempre a la vista. Las luces se mueven con el volumen de lo que suena; no son un análisis de las frecuencias.
   - **Pieles de Windows Media Player (.wmz):** el Reproductor también se viste con las pieles clásicas de Windows Media Player. Longhorn no trae ninguna: se agregan desde «Piel» o el clic derecho > «Agregar una piel de Windows Media Player (.wmz)…», o soltando el archivo sobre el Reproductor; quedan en su carpeta de pieles y se eligen desde el mismo menú, que además cambia el tamaño (100 a 300 %). La piel se ve con su forma y funcionan sus botones, sus barras de avance y de volumen, sus textos y sus cajones, incluidos los que se abren deslizándose. En las pieles de varias ventanas (las que traen ecualizador, lista o visualización aparte) se abre la ventana principal; las otras aparecen encima de ella y su botón de cerrar vuelve a la principal.
@@ -211,6 +211,7 @@ Clic derecho en la barra > «Efecto al cambiar el fondo…», o el botón «Efec
 |---|---|
 | Espacio | Vista previa (flechas para pasar) |
 | Ctrl+F | Buscar por nombre, también en subcarpetas |
+| Alt+Enter | Propiedades de lo elegido; sin nada elegido, de la carpeta |
 | Ctrl+T, Ctrl+W, Ctrl+Tab | Abrir, cerrar y cambiar de pestaña |
 | Clic con la rueda | Abrir carpeta en pestaña nueva |
 | F3, Tab | Dos paneles, pasar de uno a otro |
@@ -220,7 +221,14 @@ Clic derecho en la barra > «Efecto al cambiar el fondo…», o el botón «Efec
 | Ctrl+H | Mostrar archivos ocultos |
 | Supr, Shift+Supr | Papelera, borrar para siempre |
 
-El botón «Vidrio» cambia la transparencia.
+El botón «Vidrio» cambia la transparencia. Los botones que no caben en el ancho de la ventana quedan en «…».
+
+### Ordenar y buscar
+
+- **Ordenar:** el botón «Ordenar», o clic derecho en el fondo > «Ordenar por», sirve en todas las vistas menos en Pilas: por nombre, fecha, tipo o tamaño, y de menor a mayor o al revés. En Detalles también se ordena desde los títulos de las columnas. El orden vale para todas las carpetas y se recuerda.
+- **La búsqueda sigue al disco:** lo que se borra, cambia de nombre o aparece se refleja en los resultados sin buscar de nuevo, y lo que tenías elegido sigue elegido. En las carpetas de red depende de que el otro equipo avise de los cambios; si no, F5.
+- **Clic derecho en resultados de varias carpetas:** abrir, cortar, copiar, eliminar y propiedades alcanzan a todos los elegidos. «Crear acceso directo» no aparece, porque no habría un lugar claro donde dejarlos.
+- **Barra de desplazamiento:** se arrastra con el mouse; un clic fuera de ella salta a ese punto.
 
 ### Comprimidos
 
@@ -234,6 +242,8 @@ El botón «Vidrio» cambia la transparencia.
 ### Panel izquierdo
 
 Las filas de «Lugares» (también la Papelera) y las de «Unidades» se cambian de puesto arrastrándolas con el mouse. El orden queda guardado, y las unidades de «Este equipo» lo siguen.
+
+Arrastrar archivos hasta una de esas filas los lleva ahí; hasta la Papelera, los elimina (se pueden recuperar). La Papelera del escritorio de Longhorn también los recibe.
 
 ### Red
 

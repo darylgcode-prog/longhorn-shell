@@ -13,6 +13,9 @@ use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+/// La Papelera como destino de lo que se suelta.
+pub const PAPELERA: &str = "::{645FF040-5081-101B-9F08-00AA002F954E}";
+pub fn es_papelera(p: &Path) -> bool { p.to_string_lossy().eq_ignore_ascii_case(PAPELERA) }
 pub fn ancha(p: &Path) -> Vec<u16> { p.as_os_str().encode_wide().chain([0]).collect() }
 
 fn en_hilo(h: HWND, que: u32, v: Vec<PathBuf>, destino: Option<PathBuf>, banderas: u32) {
@@ -36,6 +39,9 @@ fn en_hilo(h: HWND, que: u32, v: Vec<PathBuf>, destino: Option<PathBuf>, bandera
 /// Papelera por defecto; Windows pide confirmación según su propia configuración.
 pub fn eliminar(h: HWND, v: Vec<PathBuf>, para_siempre: bool) {
     if v.is_empty() { return; }
+    // en las pruebas solo se anota qué se habría eliminado
+    #[cfg(feature = "volcar")]
+    if std::env::var_os("LH_SECO").is_some() { guardar("seco.txt", &v.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join("\n")); return; }
     en_hilo(h, FO_DELETE, v, None, if para_siempre { 0 } else { FOF_ALLOWUNDO.0 | FOF_WANTNUKEWARNING.0 });
 }
 pub fn llevar(h: HWND, v: Vec<PathBuf>, d: &Path, mover: bool) {
@@ -68,14 +74,19 @@ pub fn terminal(d: &Path) {
 struct Pidls(Vec<*mut ITEMIDLIST>);
 impl Drop for Pidls { fn drop(&mut self) { for p in &self.0 { unsafe { CoTaskMemFree(Some(*p as *const _)) } } } }
 
-/// Objeto del shell (menú, datos…) para varios archivos de una misma carpeta.
+/// Objeto del shell (menú, datos…) para varios archivos.
 fn objeto<T: Interface>(h: HWND, v: &[PathBuf]) -> Option<T> {
+    if !juntos(v) {
+        // de varias carpetas (los resultados de una búsqueda): se piden desde el escritorio, de donde cuelga todo
+        let ps = pidls(v)?;
+        let q: Vec<*const ITEMIDLIST> = ps.0.iter().map(|p| *p as *const _).collect();
+        return unsafe { SHGetDesktopFolder().ok()?.GetUIObjectOf(h, &q, None).ok() };
+    }
     unsafe {
-        let padre = v.first()?.parent();
         let mut ps = Pidls(vec![]);
         let mut carpeta: Option<IShellFolder> = None;
         let mut hijos = vec![];
-        for p in v.iter().filter(|p| p.parent() == padre) {
+        for p in v {
             let mut id = std::ptr::null_mut();
             SHParseDisplayName(PCWSTR(ancha(p).as_ptr()), None, &mut id, 0, None).ok()?;
             ps.0.push(id);
@@ -96,7 +107,21 @@ pub fn mensaje_menu(m: u32, w: WPARAM, l: LPARAM) -> bool {
     c.is_some_and(|c| unsafe { c.HandleMenuMsg(m, w, l).is_ok() })
 }
 
-pub enum Eleccion { Nada, Extra(usize), Renombrar, Navegar }
+/// ¿Están todos en la misma carpeta?
+fn juntos(v: &[PathBuf]) -> bool { v.iter().all(|p| p.parent() == v[0].parent()) }
+fn pidls(v: &[PathBuf]) -> Option<Pidls> {
+    let mut ps = Pidls(vec![]);
+    for p in v { let mut id = std::ptr::null_mut(); unsafe { SHParseDisplayName(PCWSTR(ancha(p).as_ptr()), None, &mut id, 0, None).ok()?; } ps.0.push(id); }
+    Some(ps)
+}
+
+/// El nombre interno de una opción del menú de Windows («copy», «delete»…).
+unsafe fn verbo_de(c: &IContextMenu, i: usize) -> String {
+    let mut b = [0u16; 64];
+    let _ = c.GetCommandString(i, GCS_VERBW, None, PSTR(b.as_mut_ptr() as *mut u8), 64);
+    String::from_utf16_lossy(&b[..b.iter().position(|c| *c == 0).unwrap_or(0)]).to_lowercase()
+}
+pub enum Eleccion { Nada, Extra(usize), Renombrar, Navegar, /** los eliminó desde el menú estando en varias carpetas */ Eliminar }
 /// Menú contextual real de Windows, con opciones nuestras al principio.
 pub fn menu(h: HWND, v: &[PathBuf], carpeta: bool, extras: &[&str]) -> Eleccion {
     unsafe {
@@ -107,6 +132,8 @@ pub fn menu(h: HWND, v: &[PathBuf], carpeta: bool, extras: &[&str]) -> Eleccion 
         if let Some(c) = &cm {
             let f = CMF_CANRENAME | if GetKeyState(VK_SHIFT.0 as i32) < 0 { CMF_EXTENDEDVERBS } else { CMF_NORMAL };
             let _ = c.QueryContextMenu(m, GetMenuItemCount(Some(m)) as u32, 1, 0x6FFF, f);
+            // crear accesos directos desde varias carpetas a la vez no tiene un lugar claro donde dejarlos
+            if !juntos(v) { for i in (0..GetMenuItemCount(Some(m))).rev() { let id = GetMenuItemID(m, i); if (1..0x7000).contains(&id) && verbo_de(c, id as usize - 1) == "link" { let _ = DeleteMenu(m, i as u32, MF_BYPOSITION); } } }
             MENU.with(|x| *x.borrow_mut() = c.cast().ok());
         }
         let mut p = POINT::default();
@@ -115,14 +142,15 @@ pub fn menu(h: HWND, v: &[PathBuf], carpeta: bool, extras: &[&str]) -> Eleccion 
         let mut o = Eleccion::Nada;
         if n >= 0x7000 { o = Eleccion::Extra(n - 0x7000); }
         else if let (true, Some(c)) = (n > 0, &cm) {
-            let mut b = [0u16; 64];
-            let _ = c.GetCommandString(n - 1, GCS_VERBW, None, PSTR(b.as_mut_ptr() as *mut u8), 64);
-            let verbo = String::from_utf16_lossy(&b[..b.iter().position(|c| *c == 0).unwrap_or(0)]).to_lowercase();
-            match verbo.as_str() {
+            match verbo_de(c, n - 1).as_str() {
                 "rename" => o = Eleccion::Renombrar,
                 "open" | "explore" if carpeta => o = Eleccion::Navegar,
                 "cut" => pp::poner_archivos(v, true),
                 "copy" => pp::poner_archivos(v, false),
+                // estando en varias carpetas, esto lo hace Longhorn: así alcanza a todos
+                "delete" if !juntos(v) => o = Eleccion::Eliminar,
+                "properties" if !juntos(v) => propiedades_de(h, v),
+                "open" if !juntos(v) => for p in v { abrir_archivo(h, p) },
                 _ => {
                     let i = CMINVOKECOMMANDINFO { cbSize: size_of::<CMINVOKECOMMANDINFO>() as u32, hwnd: h, lpVerb: PCSTR((n - 1) as *const u8), nShow: SW_SHOWNORMAL.0, ..Default::default() };
                     let _ = c.InvokeCommand(&i);
@@ -134,12 +162,19 @@ pub fn menu(h: HWND, v: &[PathBuf], carpeta: bool, extras: &[&str]) -> Eleccion 
         o
     }
 }
-pub fn menu_simple(h: HWND, items: &[(&str, bool)]) -> Option<usize> {
+pub fn menu_simple(h: HWND, items: &[(&str, bool)]) -> Option<usize> { menu_marcas(h, &items.iter().map(|i| (i.0, i.1, false, false)).collect::<Vec<_>>()) }
+/// Cada opción: su texto, si se puede usar, si lleva marca y si va dentro del submenú de la última que no lo es.
+pub fn menu_marcas(h: HWND, items: &[(&str, bool, bool, bool)]) -> Option<usize> {
     unsafe {
         let m = CreatePopupMenu().ok()?;
-        for (i, (t, activo)) in items.iter().enumerate() {
-            let f = if t.is_empty() { MF_SEPARATOR } else if *activo { MF_STRING } else { MF_GRAYED };
-            let _ = AppendMenuW(m, f, i + 1, PCWSTR(ws(t).as_ptr()));
+        let mut sub = None;
+        for (i, (t, activo, marca, dentro)) in items.iter().enumerate() {
+            let f = if t.is_empty() { MF_SEPARATOR } else if *activo { MF_STRING } else { MF_GRAYED } | if *marca { MF_CHECKED } else { MF_UNCHECKED };
+            let u = ws(t);
+            if *dentro { if let Some(s) = sub { let _ = AppendMenuW(s, f, i + 1, PCWSTR(u.as_ptr())); } continue; }
+            // destruir el menú destruye también sus submenús
+            sub = if items.get(i + 1).is_some_and(|x| x.3) { CreatePopupMenu().ok() } else { None };
+            match sub { Some(s) => { let _ = AppendMenuW(m, f | MF_POPUP, s.0 as usize, PCWSTR(u.as_ptr())); } None => { let _ = AppendMenuW(m, f, i + 1, PCWSTR(u.as_ptr())); } }
         }
         let mut p = POINT::default();
         let _ = GetCursorPos(&mut p);
@@ -148,11 +183,16 @@ pub fn menu_simple(h: HWND, items: &[(&str, bool)]) -> Option<usize> {
         n.checked_sub(1)
     }
 }
+/// Las propiedades de uno, o las de varios juntas aunque estén en distintas carpetas.
+pub fn propiedades_de(h: HWND, v: &[PathBuf]) {
+    if let [p] = v { return propiedades(h, p); }
+    if let Some(d) = objeto::<IDataObject>(h, v) { unsafe { let _ = SHMultiFileProperties(&d, 0); } }
+}
 pub fn propiedades(h: HWND, p: &Path) { unsafe { let _ = SHObjectProperties(Some(h), SHOP_FILEPATH, PCWSTR(ancha(p).as_ptr()), None); } }
 
 /// Datos para arrastrar archivos aunque vengan de carpetas distintas.
 fn datos(h: HWND, v: &[PathBuf]) -> Option<IDataObject> {
-    if v.iter().all(|p| p.parent() == v[0].parent()) { return objeto(h, v); }
+    if juntos(v) { return objeto(h, v); }
     Some(Lista(v.to_vec()).into())
 }
 /// Lista de archivos en el formato que entienden Windows y casi todos los programas.
@@ -209,14 +249,19 @@ impl Receptor {
         }
     }
     fn efecto(&self, k: MODIFIERKEYS_FLAGS, p: &POINTL, soltar: bool) -> (DROPEFFECT, Option<PathBuf>) {
-        let v = self.v.borrow();
         let Some(d) = (self.donde)(self.h, POINT { x: p.x, y: p.y }, soltar) else { return (DROPEFFECT_NONE, None) };
-        // no se puede soltar una carpeta dentro de sí misma
-        if v.is_empty() || v.iter().any(|x| d.starts_with(x)) { return (DROPEFFECT_NONE, None); }
-        let raiz = |p: &Path| p.components().next().map(|c| c.as_os_str().to_ascii_lowercase());
-        let mover = if k.0 & 8 != 0 { false } else if k.0 & 4 != 0 { true } else { raiz(&v[0]) == raiz(&d) };
-        (if mover { DROPEFFECT_MOVE } else { DROPEFFECT_COPY }, Some(d))
+        efecto_en(&self.v.borrow(), k, d)
     }
+}
+/// Qué pasa al soltar `v` en `d` con esas teclas apretadas.
+fn efecto_en(v: &[PathBuf], k: MODIFIERKEYS_FLAGS, d: PathBuf) -> (DROPEFFECT, Option<PathBuf>) {
+    // a la Papelera solo se puede mover, venga de la unidad que venga
+    if es_papelera(&d) { return if v.is_empty() { (DROPEFFECT_NONE, None) } else { (DROPEFFECT_MOVE, Some(d)) }; }
+    // no se puede soltar una carpeta dentro de sí misma
+    if v.is_empty() || v.iter().any(|x| d.starts_with(x)) { return (DROPEFFECT_NONE, None); }
+    let raiz = |p: &Path| p.components().next().map(|c| c.as_os_str().to_ascii_lowercase());
+    let mover = if k.0 & 8 != 0 { false } else if k.0 & 4 != 0 { true } else { raiz(&v[0]) == raiz(&d) };
+    (if mover { DROPEFFECT_MOVE } else { DROPEFFECT_COPY }, Some(d))
 }
 impl IDropTarget_Impl for Receptor_Impl {
     fn DragEnter(&self, o: Ref<IDataObject>, k: MODIFIERKEYS_FLAGS, p: &POINTL, e: *mut DROPEFFECT) -> Result<()> {
@@ -244,7 +289,50 @@ impl IDropTarget_Impl for Receptor_Impl {
             // si movemos nosotros, el origen no debe borrar nada: se le responde «ninguno»
             *e = if x == DROPEFFECT_MOVE { DROPEFFECT_NONE } else { x };
         }
-        if let Some(d) = d { llevar(self.h, std::mem::take(&mut *self.v.borrow_mut()), &d, x == DROPEFFECT_MOVE); }
+        if let Some(d) = d { let v = std::mem::take(&mut *self.v.borrow_mut()); if es_papelera(&d) { eliminar(self.h, v, false) } else { llevar(self.h, v, &d, x == DROPEFFECT_MOVE) } }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_la_papelera_solo_se_mueve() {
+        let v = [PathBuf::from("D:\\fotos\\a.jpg")];
+        for k in [0, 4, 8] { assert_eq!(efecto_en(&v, MODIFIERKEYS_FLAGS(k), PAPELERA.into()), (DROPEFFECT_MOVE, Some(PAPELERA.into()))); }
+        assert_eq!(efecto_en(&[], MODIFIERKEYS_FLAGS(0), PAPELERA.into()).0, DROPEFFECT_NONE);
+        // en las carpetas todo sigue igual: otra unidad copia, la misma mueve, Ctrl copia, y nunca dentro de sí misma
+        let en = |k, d: &str| efecto_en(&v, MODIFIERKEYS_FLAGS(k), d.into()).0;
+        assert_eq!([en(0, "C:\\x"), en(0, "D:\\x"), en(8, "D:\\x"), en(4, "C:\\x"), en(0, "D:\\fotos\\a.jpg\\b")], [DROPEFFECT_COPY, DROPEFFECT_MOVE, DROPEFFECT_COPY, DROPEFFECT_MOVE, DROPEFFECT_NONE]);
+    }
+    #[test]
+    fn el_menu_alcanza_a_todos_aunque_esten_en_varias_carpetas() {
+        let d = std::env::temp_dir().join(format!("lh_menu_{}", std::process::id()));
+        for n in ["uno", "dos"] { std::fs::create_dir_all(d.join(n)).unwrap(); std::fs::write(d.join(n).join(format!("{n}.txt")), b"x").unwrap(); }
+        let v = [d.join("uno/uno.txt"), d.join("dos/dos.txt")].map(|p| PathBuf::from(p.to_string_lossy().replace('/', "\\")));
+        unsafe {
+            let _ = OleInitialize(None);
+            let verbos = |v: &[PathBuf]| -> Vec<String> {
+                let c: IContextMenu = objeto(HWND::default(), v).expect("sin menú");
+                let m = CreatePopupMenu().unwrap();
+                c.QueryContextMenu(m, 0, 1, 0x6FFF, CMF_NORMAL | CMF_CANRENAME).unwrap();
+                let o = (0..GetMenuItemCount(Some(m))).filter_map(|i| { let id = GetMenuItemID(m, i); (1..0x7000).contains(&id).then(|| verbo_de(&c, id as usize - 1)) }).collect();
+                let _ = DestroyMenu(m);
+                o
+            };
+            let varias = verbos(&v);
+            for q in ["open", "delete", "properties", "copy", "cut", "rename"] { assert!(varias.iter().any(|x| x == q), "falta «{q}» en {varias:?}"); }
+            // y lo que se le pasa a Windows trae los dos archivos
+            let o: IDataObject = objeto(HWND::default(), &v).unwrap();
+            let f = FORMATETC { cfFormat: pp::ARCHIVOS as u16, dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as u32, ..Default::default() };
+            let mut g = o.GetData(&f).unwrap();
+            let mut hay = pp::rutas(HDROP(g.u.hGlobal.0));
+            ReleaseStgMedium(&mut g);
+            hay.sort();
+            assert_eq!(hay.len(), 2);
+            assert!(hay[0].ends_with("dos.txt") && hay[1].ends_with("uno.txt"));
+        }
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }

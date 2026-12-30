@@ -148,8 +148,7 @@ impl E {
             z.push((q, Z::PModo(i as u8)));
             x += q.w + 4.0;
         }
-        let al = p.pilas.alto;
-        if al > a.h { let t = (a.h * a.h / al).max(30.0); g.redondo(r(a.x + a.w - 9.0, a.y + 4.0 + (a.h - t - 8.0) * p.desp / (al - a.h), 5.0, t), 2.5, 0xA08FD8FF, 0x80519BC8); }
+        self.riel(g, k, z);
         if let Some((n, desde, centro)) = cual { self.abanico(g, k, n, desde.elapsed().as_secs_f32() / ABRE, centro, z); }
         g.recorte(None);
     }

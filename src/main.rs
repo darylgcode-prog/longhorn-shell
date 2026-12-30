@@ -45,6 +45,7 @@ mod fondos;
 mod gfx;
 mod globos;
 mod imagenes;
+mod imprimir;
 mod inicio;
 mod lateral;
 mod instalar;
@@ -282,6 +283,15 @@ fn main() {
         // solo para pruebas: viste la Configuración de Windows como lo hace la barra, unos segundos
         #[cfg(feature = "volcar")]
         if a.first().map(String::as_str) == Some("--repasar") { for _ in 0..40 { windows11::repasar(&sistema::ventanas()); std::thread::sleep(std::time::Duration::from_millis(400)); } return; }
+        // solo para pruebas: las propiedades de varios archivos juntas, unos segundos
+        #[cfg(feature = "volcar")]
+        if a.first().map(String::as_str) == Some("--propiedades") {
+            let v: Vec<std::path::PathBuf> = a[1..].iter().map(Into::into).collect();
+            ops::propiedades_de(HWND::default(), &v);
+            let fin = std::time::Instant::now() + std::time::Duration::from_secs(6);
+            while std::time::Instant::now() < fin { let mut m = MSG::default(); while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() { let _ = TranslateMessage(&m); DispatchMessageW(&m); } std::thread::sleep(std::time::Duration::from_millis(20)); }
+            return;
+        }
         // los accesorios: cada uno en su propio proceso
         match a.first().map(String::as_str) {
             Some("--calculadora") => { calculadora::abrir(); return bucle(); }

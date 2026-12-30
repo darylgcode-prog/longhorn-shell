@@ -15,12 +15,12 @@ type P = (usize, usize);
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Cod { Utf8, Utf8Bom, Utf16, Utf16Be, Ansi }
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum O { Nuevo, Abrir, Guardar, GuardarComo, Salir, Deshacer, Rehacer, Cortar, Copiar, Pegar, Todo, Buscar, Fecha, Ajuste, Grande, Chica, Normal }
+enum O { Nuevo, Abrir, Guardar, GuardarComo, Imprimir, Salir, Deshacer, Rehacer, Cortar, Copiar, Pegar, Todo, Buscar, Fecha, Ajuste, Grande, Chica, Normal }
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Z { Marco(Boton), Menu(usize), Item(O), Texto, Barra, Busca, Sig, Ant, CierraBusca, Si, No, Cancelar, Tapa }
 type Items = &'static [(O, &'static str, &'static str)];
 const MENUS: [(&str, Items); 3] = [
-    ("Archivo", &[(O::Nuevo, "Nuevo", "Ctrl+N"), (O::Abrir, "Abrir…", "Ctrl+O"), (O::Guardar, "Guardar", "Ctrl+S"), (O::GuardarComo, "Guardar como…", "Ctrl+Mayús+S"), (O::Salir, "Salir", "Alt+F4")]),
+    ("Archivo", &[(O::Nuevo, "Nuevo", "Ctrl+N"), (O::Abrir, "Abrir…", "Ctrl+O"), (O::Guardar, "Guardar", "Ctrl+S"), (O::GuardarComo, "Guardar como…", "Ctrl+Mayús+S"), (O::Imprimir, "Imprimir…", "Ctrl+P"), (O::Salir, "Salir", "Alt+F4")]),
     ("Edición", &[(O::Deshacer, "Deshacer", "Ctrl+Z"), (O::Rehacer, "Rehacer", "Ctrl+Y"), (O::Cortar, "Cortar", "Ctrl+X"), (O::Copiar, "Copiar", "Ctrl+C"), (O::Pegar, "Pegar", "Ctrl+V"), (O::Todo, "Seleccionar todo", "Ctrl+A"), (O::Buscar, "Buscar…", "Ctrl+F"), (O::Fecha, "Hora y fecha", "F5")]),
     ("Formato", &[(O::Ajuste, "Ajuste de línea", ""), (O::Grande, "Letra más grande", "Ctrl +"), (O::Chica, "Letra más chica", "Ctrl −"), (O::Normal, "Tamaño normal", "Ctrl+0")]),
 ];
@@ -52,7 +52,7 @@ thread_local! { static ES: RefCell<E> = RefCell::default(); }
 fn ancha(c: char) -> bool { let u = c as u32; (0x1100..=0x115F).contains(&u) || (0x2E80..=0xA4CF).contains(&u) || (0xAC00..=0xD7A3).contains(&u) || (0xF900..=0xFAFF).contains(&u) || (0xFE30..=0xFE4F).contains(&u) || (0xFF00..=0xFF60).contains(&u) || (0xFFE0..=0xFFE6).contains(&u) || u >= 0x1F000 }
 /// Letras que la fuente de ancho fijo trae: las demás se dibujan de a una, cada cual en su casilla.
 fn fija(c: char) -> bool { let u = c as u32; (0x21..0x530).contains(&u) || (0x2010..=0x2027).contains(&u) || u == 0x20AC || (0x2500..=0x259F).contains(&u) }
-fn ancho_c(c: char, col: usize) -> usize { if c == '\t' { 4 - col % 4 } else if ancha(c) { 2 } else { 1 } }
+pub(crate) fn ancho_c(c: char, col: usize) -> usize { if c == '\t' { 4 - col % 4 } else if ancha(c) { 2 } else { 1 } }
 /// Casilla en la que cae la letra `hasta` de un renglón que parte en `ini`.
 fn casilla(l: &[char], ini: usize, hasta: usize) -> usize { let mut v = 0; for c in &l[ini..hasta.min(l.len())] { v += ancho_c(*c, v); } v }
 /// La letra más cercana a la casilla `v`.
@@ -112,23 +112,28 @@ fn deshacer(e: &mut E, rehacer: bool) {
 }
 
 // ---------- renglones ----------
-fn armar(e: &mut E) {
-    let cols = if e.ajuste { e.cols.max(8) } else { usize::MAX };
-    if e.filas_de == Some(cols) { return; }
-    e.filas.clear();
-    for (i, l) in e.l.iter().enumerate() {
-        if cols == usize::MAX { e.filas.push((i, 0, l.len())); continue; }
+/// Parte las líneas en renglones de `cols` casillas: línea, desde y hasta qué letra.
+pub(crate) fn renglones(ls: &[Vec<char>], cols: usize) -> Vec<(usize, usize, usize)> {
+    let mut filas = vec![];
+    for (i, l) in ls.iter().enumerate() {
+        if cols == usize::MAX { filas.push((i, 0, l.len())); continue; }
         let mut ini = 0;
         loop {
             let (mut v, mut j, mut corte) = (0, ini, None);
             while j < l.len() { let w = ancho_c(l[j], v); if v + w > cols && j > ini { break; } v += w; j += 1; if l[j - 1] == ' ' || l[j - 1] == '\t' { corte = Some(j); } }
-            if j >= l.len() { e.filas.push((i, ini, l.len())); break; }
+            if j >= l.len() { filas.push((i, ini, l.len())); break; }
             // se corta después del último espacio; una palabra más larga que el renglón, donde caiga
             let f = corte.filter(|c| *c > ini).unwrap_or(j);
-            e.filas.push((i, ini, f));
+            filas.push((i, ini, f));
             ini = f;
         }
     }
+    filas
+}
+fn armar(e: &mut E) {
+    let cols = if e.ajuste { e.cols.max(8) } else { usize::MAX };
+    if e.filas_de == Some(cols) { return; }
+    e.filas = renglones(&e.l, cols);
     e.filas_de = Some(cols);
 }
 fn fila_de(e: &mut E, p: P) -> usize { armar(e); e.filas.partition_point(|f| (f.0, f.1) <= p).saturating_sub(1) }
@@ -279,6 +284,15 @@ unsafe fn responder(h: HWND, z: Z) {
     let Some(l) = ES.with_borrow_mut(|e| e.pregunta.take()) else { return };
     match z { Z::Si => if guardar_doc(h, false) { seguir(h, l); }, Z::No => seguir(h, l), _ => {} }
 }
+/// Sale con la letra del tamaño que se ve en la pantalla; si hay algo marcado, se puede imprimir solo eso.
+fn imprimir(h: HWND) {
+    let (n, todo, elegido, tam) = ES.with_borrow(|e| {
+        let (a, b) = sel(e);
+        (nombre(e), e.l.clone(), (a != b).then(|| tomar(e, a, b).split('\n').map(|l| l.chars().collect()).collect()), e.tam)
+    });
+    let t = match crate::imprimir::texto(h, &n, todo, elegido, tam * 0.75) { crate::imprimir::Salio::Va => "Imprimiendo…".into(), crate::imprimir::Salio::Cancelado => String::new(), crate::imprimir::Salio::Fallo(t) => t.to_string() };
+    ES.with_borrow_mut(|e| e.aviso = t);
+}
 unsafe fn hacer(h: HWND, o: O) {
     ES.with_borrow_mut(|e| { e.menu = None; e.aviso.clear(); });
     match o {
@@ -286,6 +300,7 @@ unsafe fn hacer(h: HWND, o: O) {
         O::Abrir => con_permiso(h, Luego::Abrir(None)),
         O::Guardar => { guardar_doc(h, false); }
         O::GuardarComo => { guardar_doc(h, true); }
+        O::Imprimir => imprimir(h),
         O::Salir => { let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)); }
         _ => ES.with_borrow_mut(|e| match o {
             O::Deshacer => deshacer(e, false),
@@ -469,7 +484,7 @@ fn puntos(n: usize) -> String { let s = n.to_string(); let mut o = String::new()
 fn tecla(e: &mut E, k: VIRTUAL_KEY, ctrl: bool, may: bool) -> Option<O> {
     if e.pregunta.is_some() { return None; }
     if ctrl {
-        let o = match k { VK_N => O::Nuevo, VK_O => O::Abrir, VK_S => if may { O::GuardarComo } else { O::Guardar }, VK_Z => if may { O::Rehacer } else { O::Deshacer }, VK_Y => O::Rehacer, VK_F => O::Buscar, VK_OEM_PLUS | VK_ADD => O::Grande, VK_OEM_MINUS | VK_SUBTRACT => O::Chica, VK_0 | VK_NUMPAD0 => O::Normal,
+        let o = match k { VK_N => O::Nuevo, VK_O => O::Abrir, VK_S => if may { O::GuardarComo } else { O::Guardar }, VK_Z => if may { O::Rehacer } else { O::Deshacer }, VK_Y => O::Rehacer, VK_F => O::Buscar, VK_P => O::Imprimir, VK_OEM_PLUS | VK_ADD => O::Grande, VK_OEM_MINUS | VK_SUBTRACT => O::Chica, VK_0 | VK_NUMPAD0 => O::Normal,
             VK_X | VK_C | VK_V | VK_A if !e.en_busca => match k { VK_X => O::Cortar, VK_C => O::Copiar, VK_V => O::Pegar, _ => O::Todo }, _ => O::Salir };
         if o != O::Salir { return Some(o); }
     }
@@ -641,7 +656,8 @@ unsafe extern "system" fn wp(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             rep();
         }
         WM_CLOSE => if ES.with_borrow(|e| e.cambiado) { con_permiso(h, Luego::Cerrar); rep(); } else { let _ = DestroyWindow(h); },
-        WM_DESTROY => PostQuitMessage(0),
+        crate::imprimir::WM_IMPRESO => { ES.with_borrow_mut(|e| e.aviso = match w.0 { 0 => "La impresora no terminó el trabajo.".into(), 1 => "Enviado a la impresora: 1 página".into(), n => format!("Enviado a la impresora: {n} páginas") }); rep(); }
+        WM_DESTROY => { crate::imprimir::esperar(); PostQuitMessage(0); }
         _ => return DefWindowProcW(h, m, w, l),
     }
     LRESULT(0)

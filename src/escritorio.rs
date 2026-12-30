@@ -32,7 +32,7 @@ const MARGEN: f32 = 10.0;
 #[cfg_attr(feature = "volcar", allow(dead_code))]
 const VACIO: u32 = 0x0100_0000;
 const WM_LISTA: u32 = WM_USER + 40;
-const PAPELERA: &str = "::{645FF040-5081-101B-9F08-00AA002F954E}";
+use ops::PAPELERA;
 const EQUIPO: &str = "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}";
 type Celda = (i32, i32);
 
@@ -439,7 +439,7 @@ pub fn recolocar() {
 fn soltar_en(_: HWND, p: POINT, fin: bool) -> Option<PathBuf> {
     con(|e| {
         let (x, y) = ((p.x - e.area.left) as f32 / e.s, (p.y - e.area.top) as f32 / e.s);
-        let i = if p.x < -20000 { None } else { e.en(x, y).filter(|i| e.items[*i].dir) };
+        let i = if p.x < -20000 { None } else { e.en(x, y).filter(|i| e.items[*i].dir || ops::es_papelera(&e.items[*i].ruta)) };
         let marca = if fin { None } else { i };
         if e.meta != marca { let a = std::mem::replace(&mut e.meta, marca); e.celda_sucia(a); e.celda_sucia(marca); }
         if fin && p.x > -20000 { e.caida = Some((e.celda(x, y), Instant::now())); }
@@ -555,6 +555,8 @@ fn menu_icono(h: HWND) {
         ops::Eleccion::Navegar | ops::Eleccion::Extra(0) => abrir_elegidos(h),
         ops::Eleccion::Extra(i) if i + 1 == ex.len() => crate::ancla::anclar(&rutas),
         ops::Eleccion::Extra(_) => explorador::personalizar_en(&carpeta_escritorio(), rutas),
+        // el escritorio junta dos carpetas: la propia y la que comparten todos los usuarios
+        ops::Eleccion::Eliminar => ops::eliminar(h, rutas, false),
         ops::Eleccion::Nada => {}
     }
 }
