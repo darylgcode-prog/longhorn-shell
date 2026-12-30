@@ -246,7 +246,8 @@ fn destellar(z: Z) {
 }
 fn nuestro(q: &ancla::Quien) -> bool { std::env::current_exe().is_ok_and(|p| p.to_string_lossy().to_lowercase() == q.exe) }
 
-fn repintar() { unsafe { let _ = InvalidateRect(Some(hwnd()), None, false); } }
+// sin barra (un accesorio abierto aparte) no hay nada que pintar: una ventana nula repintaría toda la pantalla
+fn repintar() { let h = hwnd(); if !h.is_invalid() { unsafe { let _ = InvalidateRect(Some(h), None, false); } } }
 
 thread_local! { static DIALOGO: Cell<isize> = const { Cell::new(0) }; }
 /// Con un juego delante, o algo a pantalla completa, Longhorn se queda quieto. Devuelve true si además tapa la pantalla.

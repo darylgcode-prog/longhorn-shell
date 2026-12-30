@@ -215,6 +215,8 @@ fn main() {
         match (a.first().map(String::as_str), a.get(1)) {
             (Some("--cursores"), Some(r)) => { cursores::volcar(r); return; }
             (Some("--mascotas"), Some(r)) => { paseo::volcar(r); return; }
+            (Some("--quien"), Some(r)) => { ancla::volcar_quien(r.parse().unwrap_or(0)); return; }
+            (Some("--sanar"), _) => { ancla::volcar_sanar(); return; }
             (Some("--tareas"), r) => { tareas::volcar(r.map(String::as_str)); return; }
             (Some("--instalador"), _) => { instalar::probar(); return; }
             (Some("--ajustes"), _) => { ajustes::volcar(); return; }

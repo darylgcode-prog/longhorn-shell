@@ -18,6 +18,8 @@ const LISTA: R = R { x: 8.0, y: 62.0, w: 246.0, h: 390.0 };
 
 /// (nombre, dirección que entiende el shell)
 static APPS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+/// Aviso a la ventana de Inicio: la lista de apps ya se cargó.
+const WM_APPS: u32 = WM_USER + 33;
 
 const LUGARES: [(&str, &str); 12] = [
     ("Documentos", "e:shell:Personal"), ("Imágenes", "e:shell:My Pictures"), ("Música", "e:shell:My Music"),
@@ -72,6 +74,8 @@ fn cargar() {
         for a in v.iter().rev().filter(|a| !a.1.starts_with("cmd:")) { imagenes::pedir(HWND(h as *mut _), format!("inicio:{px}:{}", a.1), a.1.clone().into(), px, imagenes::Tipo::Icono); }
         *APPS.lock().unwrap() = v;
         let _ = InvalidateRect(Some(HWND(h as *mut _)), None, false);
+        // con la lista lista, la barra repara los anclados que una actualización dejó sin su programa
+        let _ = PostMessageW(Some(HWND(h as *mut _)), WM_APPS, WPARAM(0), LPARAM(0));
     });
 }
 /// Carpeta virtual de aplicaciones de Windows: incluye las de la Tienda.
@@ -110,6 +114,16 @@ pub fn nombre(i: &IShellItem, f: SIGDN) -> Option<String> {
     }
 }
 
+/// Nombre y entrada de la app de un paquete (ver `ancla::familia`), si tiene una sola: con varias no se sabe cuál es.
+pub fn app_de_familia(f: &str) -> Option<(String, String)> {
+    let v = APPS.lock().unwrap();
+    let mut c = v.iter().filter(|x| x.1.strip_prefix("shell:AppsFolder\\").is_some_and(|i| i.to_lowercase().strip_prefix(f).is_some_and(|r| r.starts_with('!'))));
+    let a = c.next()?.clone();
+    c.next().is_none().then_some(a)
+}
+/// Para las pruebas: carga la lista de apps sin ventana ni hilo.
+#[cfg(feature = "volcar")]
+pub fn cargar_ya() { *APPS.lock().unwrap() = unsafe { del_sistema() }.unwrap_or_default(); }
 /// Nombre y entrada de una app según su nombre interno de Windows.
 pub fn app(a: &str) -> Option<(String, String)> { APPS.lock().unwrap().iter().find(|x| x.1.strip_prefix("shell:AppsFolder\\").is_some_and(|i| i.eq_ignore_ascii_case(a))).cloned() }
 thread_local! { static DESDE: Cell<HWND> = Cell::default(); }
@@ -469,6 +483,7 @@ unsafe extern "system" fn wp(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             SetTimer(Some(h), 8, 10, None);
         }
         crate::imagenes::WM_IMAGEN => { SetTimer(Some(h), 9, 40, None); }
+        WM_APPS => crate::ancla::sanar(),
         WM_TIMER if w.0 == 9 => { let _ = KillTimer(Some(h), 9); ES.with(|e| e.iconos.set(e.iconos.get() + 1)); rep(); }
         // el desplazamiento frena suave
         WM_TIMER if w.0 == 8 => ES.with(|e| {

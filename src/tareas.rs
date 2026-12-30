@@ -80,10 +80,18 @@ fn huella(app: &str) -> String {
     }
     format!("{c:x}")
 }
+/// ¿La tarea abre ese mismo programa? Los instalados como paquete cambian de carpeta al actualizarse:
+/// ahí basta con que la tarea lleve a su mismo paquete y que el archivo siga en su lugar.
+fn suya(t: &Tarea, exe: &str, app: &str) -> bool {
+    let o = t.exe.to_lowercase();
+    if !exe.is_empty() && o == exe { return true; }
+    let Some(f) = crate::ancla::familia(&o) else { return false };
+    (crate::ancla::familia(exe).as_ref() == Some(&f) || app.split_once('!').is_some_and(|(p, _)| p == f)) && std::path::Path::new(&t.exe).exists()
+}
 /// Las tareas del programa con esa ruta (en minúsculas) y, si lo dice, ese nombre interno.
 /// Solo cuentan las que abren ese mismo programa.
 pub fn de(exe: &str, app: &str) -> Vec<Tarea> {
-    let Some(lista) = carpeta().filter(|_| !exe.is_empty()).and_then(|d| std::fs::read_dir(d).ok()) else { return vec![] };
+    let Some(lista) = carpeta().filter(|_| !exe.is_empty() || app.contains('!')).and_then(|d| std::fs::read_dir(d).ok()) else { return vec![] };
     let mut archivos: Vec<(PathBuf, Option<SystemTime>, u64)> = lista.flatten().take(TOPE_ARCHIVOS).filter_map(|e| {
         let p = e.path();
         if !p.extension().is_some_and(|x| x.eq_ignore_ascii_case("customDestinations-ms")) { return None; }
@@ -105,7 +113,7 @@ pub fn de(exe: &str, app: &str) -> Vec<Tarea> {
         for propias in [true, false] {
             for (p, ..) in &archivos {
                 if propias && !p.file_stem().zip(suyo.as_ref()).is_some_and(|(f, s)| f.to_string_lossy().eq_ignore_ascii_case(s)) { continue; }
-                for t in &m[p].tareas { if t.exe.to_lowercase() == exe && !v.iter().any(|o| o.titulo == t.titulo) { v.push(t.clone()); } }
+                for t in &m[p].tareas { if suya(t, exe, app) && !v.iter().any(|o| o.titulo == t.titulo) { v.push(t.clone()); } }
             }
             if !v.is_empty() { break; }
         }

@@ -539,7 +539,14 @@ pub struct Piel {
     faltas: std::collections::BTreeSet<String>,
     /// cuenta los cambios hechos por los guiones; lo que se está moviendo; el reloj de la vista (cada cuánto, próxima vez); la hora
     rev: u64, anim: Vec<Anim>, reloj_vista: (f32, f32), ahora: f32,
-    pide_vista: Option<usize>, saltos: u32, prefs: HashMap<String, String>, /** valores que se recalculan: pieza, propiedad, cuenta */ ligas: Vec<(u32, String, String)>, raton: (i32, i32), callado: bool,
+    pide_vista: Option<(usize, bool)>, saltos: u32, prefs: HashMap<String, String>, /** valores que se recalculan: pieza, propiedad, cuenta */ ligas: Vec<(u32, String, String)>, raton: (i32, i32), callado: bool,
+    // ── pieles de varias ventanas: una vista sin tamaño hace de control y abre y cierra las demás ──
+    /// las vistas que no se muestran (nombre y pieza), y la que está en marcha: su pieza, su programa y su reloj (cada cuánto, próxima vez)
+    controles: Vec<(String, usize)>, control: Option<(usize, Option<Programa>, (f32, f32))>,
+    /// si corre el programa de la vista de control; la vista desde la que partió (era solo la presentación); las que quedaron debajo de la que se ve
+    en_control: bool, lanzadora: Option<usize>, pila: Vec<usize>,
+    /// lo que un guion pidió sobre las vistas, y si una vista se está despidiendo
+    pide_control: Option<usize>, pide_cierre: bool, despide: bool,
 }
 /// Lo que suena, guardado para cuando los guiones preguntan.
 #[derive(Default, Clone, PartialEq)]
@@ -641,24 +648,34 @@ impl Piel {
         fn vistas_de<'a>(n: &'a Nodo, v: &mut Vec<&'a Nodo>) { for h in &n.hijos { if h.tag == "view" { v.push(h); } else { vistas_de(h, v); } } }
         let mut nodos = vec![];
         vistas_de(&raiz, &mut nodos);
-        let (mut els, mut vistas, mut jug) = (vec![], vec![], vec![]);
+        let (mut els, mut vistas, mut jug, mut controles) = (vec![], vec![], vec![], vec![]);
         for n in nodos {
             // el tamaño de la vista se necesita antes que lo demás: hay medidas que dependen de él
             let fondo = c.img(n.a("backgroundimage"));
             let lado = |k: &str, de: Option<i32>| n.a(k).and_then(|v| v.parse::<f32>().ok()).map(|v| v as i32).or(de).unwrap_or(0);
             c.vista.set((lado("width", fondo.as_ref().map(|i| i.w)), lado("height", fondo.as_ref().map(|i| i.h))));
-            let Some(i) = elemento(n, &c, &mut els, None) else { continue };
+            // el color transparente más usado en la vista vale también para las piezas que no anotan el suyo:
+            // en Windows Media Player ese color nunca llega a verse, y hay pieles que lo omiten en algún grupo de botones
+            fn claves(n: &Nodo, m: &mut HashMap<u32, u32>) { if let Some(c) = n.a("transparencycolor").and_then(color) { *m.entry(c).or_default() += 1; } for h in &n.hijos { claves(h, m); } }
+            let mut cuenta = HashMap::new();
+            claves(n, &mut cuenta);
+            let comun = cuenta.into_iter().max_by_key(|(c, k)| (*k, *c)).map(|(c, _)| c);
+            let Some(i) = elemento(n, &c, &mut els, comun) else { continue };
             let e = &mut els[i];
             (e.x, e.y) = (0, 0);
             if e.w >= 16 && e.h >= 16 && e.w <= TOPE_LADO && e.h <= TOPE_LADO {
                 vistas.push((e.id.clone(), i));
                 jug.push(n.hijos.iter().filter(|h| h.tag == "player").flat_map(|h| h.at.clone()).collect());
+            } else if (e.w < 16 || e.h < 16) && !e.id.is_empty() && controles.len() < 8 {
+                // sin tamaño no se muestra, pero su programa puede mandar sobre las demás
+                controles.push((e.id.clone(), i));
             }
         }
         if vistas.is_empty() { return None; }
         Some(Piel { nombre, molde: els.clone(), els, vistas, vista: 0, sobre: None, pulsa: None, lleva: None, hasta: 0.0, cache: RefCell::new(None), corre: Cell::new(false),
             c, jug, prog: None, despierta: false, foto: Foto::default(), cola: VecDeque::new(), pedidos: vec![], gesto: false, rev: 0, anim: vec![], reloj_vista: (0.0, 0.0), ahora: 0.0,
             pide_vista: None, saltos: 0, prefs: HashMap::new(), ligas: vec![], raton: (0, 0), callado: false, yo: None, sueltos: HashMap::new(), toques: 0, gesto_hasta: -1.0,
+            controles, control: None, en_control: false, lanzadora: None, pila: vec![], pide_control: None, pide_cierre: false, despide: false,
             #[cfg(feature = "volcar")]
             faltas: Default::default() })
     }
@@ -1003,10 +1020,13 @@ impl Piel {
         let antes = self.toques;
         (self.gesto, self.ahora, self.gesto_hasta) = (true, st.t, st.t + 1.5);
         let corrio = self.evento(q, "onclick");
+        // la vista de control atiende al tiro los recados que dejó el clic (en Windows Media Player lo hace su reloj)
+        let vista = self.vista;
+        if corrio && self.control.is_some() { self.turnos_control(2); }
         self.gesto = false;
-        if corrio && antes != self.toques { return Hecho::Cambio; }
+        if self.vista != vista || corrio && antes != self.toques { return Hecho::Cambio; }
         match acc {
-            Acc::Vista(id) => match self.vistas.iter().position(|v| v.0 == id) { Some(i) => { self.cambiar_vista(i); Hecho::Cambio } None => Hecho::Nada },
+            Acc::Vista(id) => match self.vistas.iter().position(|v| v.0 == id) { Some(i) => { self.pila.clear(); self.cambiar_vista(i); Hecho::Cambio } None => Hecho::Nada },
             Acc::Ver(v) => {
                 let nuevos: Vec<(usize, bool)> = v.iter().filter_map(|(id, m)| { let i = self.por_id(id)?; Some((i, match m { 0 => false, 1 => true, _ => !vale(self.els[i].visible, st) })) }).collect();
                 for (i, b) in &nuevos { self.els[*i].visible = Liga::Fija(*b); }
@@ -1028,7 +1048,11 @@ impl Piel {
     fn fallas(&self) -> u32 { self.prog.as_ref().map_or(0, |p| p.fallas) }
     /// Los guiones solo consiguen algo del reproductor mientras el usuario hace clic, o un momento después (lo que ese
     /// clic echó a andar): solos, al cargar o con su reloj, no mandan nada.
-    fn pedir(&mut self, a: Acc) { if (self.gesto || self.ahora <= self.gesto_hasta) && self.pedidos.len() < 16 { self.pedidos.push(a); } }
+    fn pedir(&mut self, a: Acc) {
+        // cerrar o minimizar dos veces seguidas es lo mismo que una (la vista de control insiste mientras el recado siga puesto)
+        let repetido = matches!(a, Acc::Cerrar | Acc::Minimizar) && self.pedidos.last() == Some(&a);
+        if (self.gesto || self.ahora <= self.gesto_hasta) && self.pedidos.len() < 16 && !repetido { self.pedidos.push(a); }
+    }
     fn n_de(&self, v: Val) -> f32 { match v { Val::Num(n) => n, Val::Vol => if self.foto.mudo { 0.0 } else { self.foto.vol * 100.0 }, Val::Va => self.foto.va, Val::Dura => self.foto.dura } }
     fn arbol(&self, i: usize, v: &mut Vec<usize>) { v.push(i); for h in &self.els[i].hijos { self.arbol(*h, v); } }
     /// La pieza (o la parte de un grupo de botones) que lleva ese nombre en la vista en uso.
@@ -1052,8 +1076,79 @@ impl Piel {
         while let Some((h, c)) = self.cola.pop_front() { k += 1; if k > 60 { self.cola.clear(); break; } self.yo = h; prog.correr(limpio(&c), self); }
         self.yo = antes;
         self.prog = Some(prog);
-        if let Some(i) = self.pide_vista.take() { if self.saltos < 4 { self.saltos += 1; self.cambiar_vista(i); } }
+        self.atender();
         r
+    }
+    /// Atiende lo que un guion pidió sobre las vistas: partir la de control, cerrar la de encima, pasar a otra o abrirla encima.
+    fn atender(&mut self) {
+        // lo que pide la vista de control lo atiende quien la echó a andar, cuando ella termina
+        if self.en_control { return; }
+        if let Some(k) = self.pide_control.take() { self.partir_control(k); }
+        if std::mem::take(&mut self.pide_cierre) { self.cerrar_vista(); }
+        if let Some((i, encima)) = self.pide_vista.take() {
+            if self.saltos < 4 && i != self.vista {
+                self.saltos += 1;
+                self.pila.retain(|v| *v != i);
+                // la vista desde la que partió la de control era solo la presentación: esa no queda debajo
+                if !encima { self.pila.clear(); } else if self.lanzadora != Some(self.vista) && self.pila.len() < 8 { self.pila.push(self.vista); }
+                self.cambiar_vista(i);
+            }
+        }
+    }
+    /// Un guion pide pasar a otra vista, o abrirla encima de la que se ve. Si esa vista no tiene tamaño, es la de control.
+    fn ir_a(&mut self, id: &str, encima: bool) {
+        if let Some(i) = self.vistas.iter().position(|q| q.0 == id) { self.pide_vista = Some((i, encima)); }
+        else if let Some(k) = self.controles.iter().position(|q| q.0 == id) { if self.control.as_ref().map(|c| c.0) != Some(self.controles[k].1) { self.pide_control = Some(k); } }
+    }
+    /// Echa a andar una vista de control. Su programa corre aparte del de la vista que se ve, como en Windows Media
+    /// Player, donde cada vista tiene el suyo y se hablan con recados («savePreference»).
+    fn partir_control(&mut self, k: usize) {
+        let Some(&(_, el)) = self.controles.get(k) else { return };
+        let at = self.els[el].at.clone();
+        let cada = at.get("timerinterval").and_then(|v| v.trim().parse::<f32>().ok()).filter(|ms| *ms > 0.0).map_or(0.0, |ms| (ms / 1000.0).max(0.04));
+        (self.control, self.lanzadora) = (Some((el, None, (cada, self.ahora + cada))), Some(self.vista));
+        // lo que sus archivos hacen al cargarse ya corre como vista de control
+        let antes = (std::mem::replace(&mut self.en_control, true), self.yo.take());
+        let prog = self.programa_de(&at);
+        (self.en_control, self.yo) = antes;
+        if let Some(c) = self.control.as_mut() { c.1 = Some(prog); }
+        if let Some(c) = at.get("onload") { self.correr_control(c); }
+    }
+    /// Un programa nuevo con los nombres de Windows Media Player y los archivos de guion que la vista pide.
+    fn programa_de(&mut self, at: &HashMap<String, String>) -> Programa {
+        let mut prog = Programa::nuevo();
+        prog.cargar(NOMBRES, self);
+        for nombre in at.get("scriptfile").map_or("", |s| s.as_str()).split(';') {
+            let m = nombre.trim().replace('\\', "/").to_lowercase();
+            // los que apuntan adentro de Windows («res://…») no existen aquí
+            if m.is_empty() || m.starts_with("res:") { continue; }
+            let m = m.rsplit('/').next().unwrap_or("").to_string();
+            if let Some(t) = self.c.arch.get(&m).map(|b| texto(b)) { prog.cargar(&t, self); }
+        }
+        prog
+    }
+    /// Corre un trozo del programa de la vista de control. Mientras corre no ve las piezas de la vista que está en pantalla.
+    fn correr_control(&mut self, codigo: &str) {
+        let Some(mut prog) = self.control.as_mut().and_then(|c| c.1.take()) else { return };
+        let antes = (std::mem::replace(&mut self.en_control, true), self.yo.take());
+        prog.correr(limpio(codigo), self);
+        // los avisos que hayan quedado eran para piezas que esta vista no tiene
+        self.cola.clear();
+        (self.en_control, self.yo) = antes;
+        if let Some(c) = self.control.as_mut() { c.1 = Some(prog); }
+    }
+    /// El reloj de la vista de control marca `n` veces seguidas.
+    fn turnos_control(&mut self, n: u32) {
+        let Some(el) = self.control.as_ref().map(|c| c.0) else { return };
+        let Some(c) = self.els[el].at.get("ontimer").cloned() else { return };
+        for _ in 0..n { self.correr_control(&c); self.atender(); }
+    }
+    /// Cierra la vista que se ve y vuelve a la que quedó debajo.
+    fn cerrar_vista(&mut self) {
+        let Some(i) = self.pila.pop() else { return };
+        // la vista se despide: muchas anotan ahí que ya no están abiertas
+        if let Some(c) = self.els[self.raiz()].at.get("onclose").cloned() { self.despide = true; self.correr(&c); self.despide = false; }
+        if self.saltos < 4 && i != self.vista { self.saltos += 1; self.cambiar_vista(i); }
     }
     /// Avisa a una pieza de algo que le pasó, si pidió saberlo. Devuelve si tenía qué correr.
     fn evento(&mut self, q: Quien, nombre: &str) -> bool {
@@ -1105,15 +1200,7 @@ impl Piel {
         self.anim.clear();
         let raiz = self.raiz();
         let at = self.els[raiz].at.clone();
-        let mut prog = Programa::nuevo();
-        prog.cargar(NOMBRES, self);
-        for nombre in at.get("scriptfile").map_or("", |s| s.as_str()).split(';') {
-            let m = nombre.trim().replace('\\', "/").to_lowercase();
-            // los que apuntan adentro de Windows («res://…») no existen aquí
-            if m.is_empty() || m.starts_with("res:") { continue; }
-            let m = m.rsplit('/').next().unwrap_or("").to_string();
-            if let Some(t) = self.c.arch.get(&m).map(|b| texto(b)) { prog.cargar(&t, self); }
-        }
+        let prog = self.programa_de(&at);
         self.prog = Some(prog);
         if let Some(ms) = at.get("timerinterval").and_then(|v| v.trim().parse::<f32>().ok()).filter(|ms| *ms > 0.0) { self.reloj_vista = ((ms / 1000.0).max(0.04), self.ahora + ms / 1000.0); }
         // los valores escritos como cuenta: los «jscript:» se calculan una vez; los «wmpprop:», cada vez que algo cambia
@@ -1207,6 +1294,10 @@ impl Piel {
             self.reloj_vista.1 = (self.reloj_vista.1 + self.reloj_vista.0).max(st.t - self.reloj_vista.0);
             if let Some(c) = self.els[self.raiz()].at.get("ontimer").cloned() { self.correr(&c); }
         }
+        if self.control.as_ref().is_some_and(|c| c.2.0 > 0.0 && st.t >= c.2.1) {
+            if let Some(c) = self.control.as_mut() { c.2.1 = (c.2.1 + c.2.0).max(st.t - c.2.0); }
+            self.turnos_control(1);
+        }
         (self.rev, self.vista) != rev
     }
     /// Lo que un guion lee de una pieza.
@@ -1278,6 +1369,8 @@ impl Mundo for Piel {
         Some(V::H(match m.as_str() {
             "view" => H_VISTA, "theme" => H_TEMA, "player" => H_PLAYER, "event" => H_EVENTO, "mediacenter" | "window" | "external" => H_INERTE,
             id => {
+                // la vista de control solo se conoce a sí misma: las piezas de la que está en pantalla no son suyas
+                if self.en_control { return if self.control.as_ref().is_some_and(|c| self.els[c.0].id == id) { Some(V::H(H_VISTA)) } else { None }; }
                 // dentro del código de una pieza, lo suyo va primero
                 if let Some(yo) = self.yo.filter(|yo| self.propia(*yo, id)) { return Some(Mundo::leer(self, yo, id)); }
                 // la vista también responde por su nombre
@@ -1295,6 +1388,11 @@ impl Mundo for Piel {
         if h >= H_TEMA { if let Some(v) = self.sueltos.get(&h).and_then(|m| m.get(p)) { return v.clone(); } }
         let f = &self.foto;
         match h {
+            H_VISTA if self.en_control => match (p, self.control.as_ref()) {
+                ("timerinterval", Some(c)) => vn(c.2.0 * 1000.0), ("id", Some(c)) => vs(&self.els[c.0].id), ("title", _) => vs(&self.nombre),
+                ("width" | "height" | "left" | "top", _) => vn(0), ("screenwidth", _) => vn(1920), ("screenheight", _) => vn(1080),
+                _ => V::Nada,
+            },
             H_VISTA => match p {
                 "timerinterval" => vn(self.reloj_vista.0 * 1000.0), "screenwidth" => vn(1920), "screenheight" => vn(1080), "title" => vs(&self.nombre), "id" => vs(&self.vistas[self.vista].0),
                 _ => self.el_leer(self.raiz(), p),
@@ -1325,13 +1423,15 @@ impl Mundo for Piel {
         self.toques += 1;
         let x = guion::num(v) as f32;
         match h {
+            // de la vista de control solo importa su reloj: no tiene nada que mostrar
+            H_VISTA if self.en_control => if p == "timerinterval" { let ahora = self.ahora; if let Some(c) = self.control.as_mut() { c.2 = (if x > 0.0 { (x / 1000.0).max(0.04) } else { 0.0 }, ahora + x.max(0.0) / 1000.0); } },
             H_VISTA => match p {
                 "timerinterval" => self.reloj_vista = (if x > 0.0 { (x / 1000.0).max(0.04) } else { 0.0 }, self.ahora + x.max(0.0) / 1000.0),
                 "title" | "id" => {}
                 "width" | "height" => { let r = self.raiz(); self.el_poner(r, p, &V::N(if x.is_finite() { x.clamp(16.0, TOPE_LADO as f32) as f64 } else { 16.0 })); }
                 _ => { let r = self.raiz(); self.el_poner(r, p, v); }
             },
-            H_TEMA => if p == "currentviewid" { let id = guion::txt(v).to_lowercase(); if let Some(i) = self.vistas.iter().position(|q| q.0 == id) { self.pide_vista = Some(i); } } else { self.suelta(h, p, v); },
+            H_TEMA => if p == "currentviewid" { let id = guion::txt(v).to_lowercase(); self.ir_a(&id, false); } else { self.suelta(h, p, v); },
             H_SETTINGS => match p {
                 "volume" => if x.is_finite() { self.pedir(Acc::Vol((x / 100.0).clamp(0.0, 1.0))); },
                 "mute" => if guion::cierto(v) != self.foto.mudo { self.pedir(Acc::Mudo); },
@@ -1374,12 +1474,28 @@ impl Mundo for Piel {
                 _ => V::Nada,
             },
             H_LISTA => if m == "item" && self.foto.hay { V::H(H_MEDIO) } else { V::Nada },
-            H_VISTA => { match m { "close" => self.pedir(Acc::Cerrar), "minimize" => self.pedir(Acc::Minimizar), "returntomediacenter" => self.pedir(Acc::Volver), _ => {} } V::Nada }
+            H_VISTA => {
+                match m {
+                    // cerrar una vista abierta encima de otra vuelve a la de abajo; cerrar la de control o la única es salir
+                    "close" => if self.despide {} else if self.en_control || self.pila.is_empty() { self.pedir(Acc::Cerrar) } else { self.pide_cierre = true },
+                    "minimize" => self.pedir(Acc::Minimizar), "returntomediacenter" => self.pedir(Acc::Volver), _ => {}
+                }
+                V::Nada
+            }
             H_TEMA => match m {
                 // lo que la piel quiere recordar queda solo en memoria, mientras está puesta
                 "savepreference" => { if self.prefs.len() < 200 { self.prefs.insert(t0, a.get(1).map_or(String::new(), guion::txt).chars().take(2000).collect()); } V::Nada }
                 "loadpreference" => vs(self.prefs.get(&t0).map_or("--", |v| v.as_str())),
                 "loadstring" => vs(""),
+                // las demás ventanas de una piel: aquí hay una sola, y la que se abre queda encima de la anterior
+                "openview" => { self.ir_a(&t0, true); V::Nada }
+                "closeview" => {
+                    if !self.despide {
+                        if self.vistas[self.vista].0 == t0 { self.pide_cierre = !self.pila.is_empty(); }
+                        else if let Some(k) = self.vistas.iter().position(|v| v.0 == t0) { self.pila.retain(|v| *v != k); }
+                    }
+                    V::Nada
+                }
                 _ => V::Nada,
             },
             h if (h as usize) < self.els.len() => {
@@ -1406,6 +1522,8 @@ impl Piel {
             match e.tipo { Tipo::Boton => { botones += 1; con_accion += (e.acc != Acc::Nada) as i32; } Tipo::Grupo => { botones += e.partes.len() as i32; con_accion += e.partes.iter().filter(|p| p.acc != Acc::Nada).count() as i32; } Tipo::Texto => textos += 1, Tipo::Barra | Tipo::Medida => barras += 1, _ => {} }
         }
         for (id, i) in &self.vistas { o += &format!(" [{} {}x{}]", id, self.els[*i].w, self.els[*i].h); }
+        if !self.controles.is_empty() { o += &format!("; de control: {:?}, en marcha: {}", self.controles.iter().map(|c| c.0.as_str()).collect::<Vec<_>>(), self.control.is_some()); }
+        o += &format!("; se ve «{}», debajo: {}", self.vistas[self.vista].0, self.pila.len());
         o += &format!("; botones {botones} (con función {con_accion}); textos {textos}; barras {barras}");
         if !largo { return o; }
         fn en(p: &Piel, i: usize, nivel: usize, o: &mut String) {
@@ -1577,6 +1695,59 @@ mod pruebas {
         assert_eq!(p.pulsar_en((c, 0), &st), Hecho::Cambio);
         assert_eq!((p.vista, p.tam(), p.prefs.get("x").map(|v| v.as_str())), (1, (60, 40), Some("vino")));
         assert!(p.pedidos().is_empty() && p.manija("cajon").is_none());
+    }
+    #[test]
+    fn una_vista_de_control_abre_y_cierra_las_demas() {
+        // como las pieles de varias ventanas: la primera vista es solo la presentación y pasa a una sin tamaño,
+        // que abre la principal y después atiende, con su reloj, los recados que le dejan los botones
+        let wms = r#"<theme>
+            <view id="previa" width="40" height="30" scriptFile="previa.js" onload="alCargar();"/>
+            <view id="control" scriptFile="c.js" onload="partir()" timerInterval="100" ontimer="reloj()"/>
+            <view id="principal" width="200" height="100" scriptFile="c.js" onload="theme.savePreference('salir', 'false');">
+                <button id="cerrar" onclick="theme.savePreference('salir', 'true');"/><button id="min" onclick="theme.savePreference('min', 'true');"/>
+                <button id="eq" onclick="theme.savePreference('pideEq', 'true');"/><text id="letrero" width="80"/>
+            </view>
+            <view id="ecualizador" width="120" height="80" scriptFile="c.js" onload="theme.savePreference('eqAbierto', 'true');" onclose="theme.savePreference('eqAbierto', 'false'); view.close();">
+                <button id="x" onclick="view.close();"/>
+            </view></theme>"#;
+        let previa = "function alCargar() { view.width = 0; view.height = 0; theme.currentViewID = 'control'; }";
+        let c = "var turno = true;\nfunction partir() { theme.openView('principal'); }\nfunction reloj() {\n if (turno) { turno = false; return; }\n turno = true;\n letrero.value = 'no es mio';\n if ('true' == theme.loadPreference('min')) { view.minimize(); theme.savePreference('min', 'false'); }\n if ('true' == theme.loadPreference('salir')) { view.close(); }\n if ('true' == theme.loadPreference('pideEq')) { theme.savePreference('pideEq', 'false'); if ('true' == theme.loadPreference('eqAbierto')) theme.closeView('ecualizador'); else theme.openView('ecualizador'); }\n}";
+        let arch = HashMap::from([("piel.wms".to_string(), wms.as_bytes().to_vec()), ("previa.js".to_string(), previa.as_bytes().to_vec()), ("c.js".to_string(), c.as_bytes().to_vec())]);
+        let mut p = Piel::de_archivos("prueba".into(), arch).unwrap();
+        let mut st = Estado { titulo: "Hola", artista: "Alguien", estado: "", hay: true, sonando: true, va: 10.0, dura: 100.0, vol: 0.5, mudo: false, barras: &[], tapa: None, t: 1.0 };
+        let el = |p: &Piel, id: &str| p.por_id(id).unwrap();
+        let ve = |p: &Piel| p.vistas[p.vista].0.clone();
+        assert_eq!((p.vistas.len(), p.controles.len()), (3, 1));
+        // al partir: presentación → control → principal, y la presentación no queda debajo
+        p.latido(&st);
+        assert_eq!((ve(&p), p.tam(), p.pila.len(), p.control.is_some()), ("principal".into(), (200, 100), 0, true));
+        // el reloj de la vista de control corre solo, sin pedir nada ni tocar las piezas de la principal
+        for _ in 0..6 { st.t += 0.25; p.latido(&st); }
+        assert!(p.pedidos().is_empty() && dice(&p.els[el(&p, "letrero")].txt, &p.foto.estado()).is_empty());
+        // minimizar: el botón deja el recado y la de control lo cumple dentro del mismo clic
+        let min = el(&p, "min");
+        p.pulsar_en((min, 0), &st);
+        assert_eq!(p.pedidos(), [Acc::Minimizar]);
+        // abrir otra vista: queda encima; su botón de cerrar vuelve a la principal, no cierra el reproductor
+        let eq = el(&p, "eq");
+        assert_eq!(p.pulsar_en((eq, 0), &st), Hecho::Cambio);
+        assert_eq!((ve(&p), p.tam(), p.pila.len()), ("ecualizador".into(), (120, 80), 1));
+        let x = el(&p, "x");
+        assert_eq!(p.pulsar_en((x, 0), &st), Hecho::Cambio);
+        assert_eq!((ve(&p), p.pila.len(), p.prefs.get("eqabierto").map(|v| v.as_str())), ("principal".into(), 0, Some("false")));
+        assert!(p.pedidos().is_empty());
+        // y se puede abrir y cerrar de nuevo desde la principal
+        let eq = el(&p, "eq");
+        p.pulsar_en((eq, 0), &st);
+        assert_eq!(ve(&p), "ecualizador");
+        st.t += 0.3;
+        p.latido(&st);
+        // cerrar: la de control es la que sale
+        let x = el(&p, "x");
+        p.pulsar_en((x, 0), &st);
+        let cerrar = el(&p, "cerrar");
+        p.pulsar_en((cerrar, 0), &st);
+        assert_eq!(p.pedidos(), [Acc::Cerrar]);
     }
     #[test]
     fn deduce_los_botones() {
