@@ -73,3 +73,23 @@ pub fn es_imagen(p: &std::path::Path) -> bool { matches!(ext(p).as_str(), "png" 
 pub fn con_miniatura(p: &std::path::Path) -> bool {
     es_imagen(p) || matches!(ext(p).as_str(), "webp" | "heic" | "avif" | "svg" | "jfif" | "mp4" | "m4v" | "mkv" | "mov" | "avi" | "webm" | "wmv" | "mpg" | "mpeg" | "3gp" | "mts" | "m2ts" | "m4a" | "wma" | "pdf" | "docx" | "pptx" | "xlsx" | "psd" | "mp3" | "flac")
 }
+
+/// Solo para pruebas: cómo llega el icono de un archivo y cuántos de sus píxeles no cumplen «color <= transparencia».
+#[cfg(feature = "volcar")]
+pub fn volcar(ruta: &str, px: i32, salida: Option<&str>) {
+    unsafe { let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED); }
+    let p = Pedido { clave: String::new(), ruta: ruta.into(), px, tipo: Tipo::Icono, h: 0 };
+    let Some(i) = hacer(&p) else { eprintln!("sin icono"); return };
+    let (mut medios, mut malos, mut peor) = (0, 0, 0);
+    for q in &i.d {
+        let a = q >> 24;
+        if a > 0 && a < 255 { medios += 1; }
+        let m = (q >> 16 & 255).max(q >> 8 & 255).max(q & 255);
+        if m > a { malos += 1; peor = peor.max(m - a); }
+    }
+    eprintln!("{}x{}: {} a medias, {} con color mayor que su transparencia (el peor por {})", i.w, i.h, medios, malos, peor);
+    // unos cuantos píxeles a medias, como (rojo, verde, azul, transparencia), repartidos por la imagen
+    let m: Vec<_> = i.d.iter().filter(|q| (1..255).contains(&(*q >> 24))).collect();
+    eprintln!("muestra: {:?}", m.iter().step_by((m.len() / 7).max(1)).take(7).map(|q| (*q >> 16 & 255, *q >> 8 & 255, *q & 255, *q >> 24)).collect::<Vec<_>>());
+    if let Some(s) = salida { let b: Vec<u8> = i.d.iter().flat_map(|q| q.to_le_bytes()).collect(); let _ = std::fs::write(s, b); }
+}

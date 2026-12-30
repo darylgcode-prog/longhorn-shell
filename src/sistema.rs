@@ -127,7 +127,9 @@ pub fn restaurar() {
             estado_barra(Some(e));
             borrar("barra.txt");
         }
-        for v in ventanas() { tema_ventana(v, false); crate::windows11::desvestir(v); }
+        crate::barra2::devolver_windows();
+        let esq = esquinas_ajenas() != 0;
+        for v in ventanas() { tema_ventana(v, false); if esq { esquinar(v, false); } crate::windows11::desvestir(v); }
     }
 }
 
@@ -253,6 +255,96 @@ pub fn redondear(h: HWND) {
     partes::anotar_marco(h, partes::Marco::Redondo);
     let v = partes::con_parte(partes::parte_de(h), esquina);
     unsafe { let _ = DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, &v as *const _ as *const _, 4); }
+}
+
+/// Esquinas de las ventanas de los demás programas: 0 las de Windows, 1 rectas, 2 pequeñas, 3 redondas.
+static ESQUINAS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(9);
+pub fn esquinas_ajenas() -> usize {
+    use std::sync::atomic::Ordering::Relaxed;
+    let mut n = ESQUINAS.load(Relaxed);
+    if n == 9 { n = leer("esquinas.txt").and_then(|t| t.trim().parse().ok()).filter(|n| *n < 4).unwrap_or(0); ESQUINAS.store(n, Relaxed); }
+    n as usize
+}
+pub fn poner_esquinas_ajenas(n: usize) {
+    ESQUINAS.store(n.min(3) as u8, std::sync::atomic::Ordering::Relaxed);
+    guardar("esquinas.txt", &n.min(3).to_string());
+    for v in ventanas() { esquinar(v, true); }
+}
+/// Windows 11 deja pedir la forma de las esquinas ventana por ventana, también en las ajenas.
+pub fn esquinar(h: HWND, si: bool) {
+    unsafe {
+        let mut p = 0;
+        GetWindowThreadProcessId(h, Some(&mut p));
+        // las nuestras ya llevan su forma, y la Configuración de Windows la suya si se eligió una
+        if p == std::process::id() || (si && crate::windows11::esquinas() != 0 && crate::windows11::es_config(h)) { return; }
+        let v: u32 = if si { [0, 1, 3, 2][esquinas_ajenas()] } else { 0 };
+        let _ = DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, &v as *const _ as *const _, 4);
+    }
+}
+
+/// Mientras vive, este hilo ve las pantallas en píxeles reales. Longhorn trabaja con la escala de la
+/// pantalla principal; lo que va en otra pantalla, o las cubre todas, necesita las medidas verdaderas.
+pub struct Real(DPI_AWARENESS_CONTEXT);
+impl Real { pub fn new() -> Real { Real(unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) }) } }
+impl Drop for Real { fn drop(&mut self) { unsafe { SetThreadDpiAwarenessContext(self.0); } } }
+/// Una pantalla: identificador, rectángulo (izquierda, arriba, derecha, abajo), escala y si es la principal.
+pub type Pantalla = (isize, [i32; 4], f32, bool);
+/// Todas las pantallas, en píxeles reales. Se llama con un `Real` vivo.
+pub fn pantallas() -> Vec<Pantalla> {
+    use windows::Win32::Graphics::Gdi::*;
+    unsafe extern "system" fn una(m: HMONITOR, _: HDC, _: *mut RECT, d: LPARAM) -> BOOL {
+        let v = &mut *(d.0 as *mut Vec<Pantalla>);
+        let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if GetMonitorInfoW(m, &mut i).as_bool() {
+            let (mut x, mut y) = (96, 96);
+            let _ = GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut x, &mut y);
+            let q = i.rcMonitor;
+            v.push((m.0 as isize, [q.left, q.top, q.right, q.bottom], x as f32 / 96.0, i.dwFlags & 1 != 0));
+        }
+        BOOL(1)
+    }
+    let mut v: Vec<Pantalla> = vec![];
+    unsafe { let _ = EnumDisplayMonitors(None, None, Some(una), LPARAM(&mut v as *mut _ as isize)); }
+    v
+}
+
+// ---------- registro del usuario (HKEY_CURRENT_USER) ----------
+pub fn reg_leer(k: &str, n: &str) -> Option<String> { reg_leer_tipo(k, n).map(|v| v.0) }
+/// El texto y si lleva variables como %SystemRoot%.
+pub fn reg_leer_tipo(k: &str, n: &str) -> Option<(String, bool)> {
+    let (k, n, mut b, mut t, mut tipo) = (ws(k), ws(n), vec![0u16; 2048], 4096u32, REG_VALUE_TYPE(0));
+    unsafe { RegGetValueW(HKEY_CURRENT_USER, PCWSTR(k.as_ptr()), PCWSTR(n.as_ptr()), RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND, Some(&mut tipo), Some(b.as_mut_ptr() as *mut _), Some(&mut t)) }.ok().ok()?;
+    Some((String::from_utf16_lossy(&b[..b.iter().position(|c| *c == 0).unwrap_or(0)]), tipo == REG_EXPAND_SZ))
+}
+pub fn reg_num(k: &str, n: &str) -> Option<u32> {
+    let (k, n, mut v, mut t) = (ws(k), ws(n), 0u32, 4u32);
+    unsafe { RegGetValueW(HKEY_CURRENT_USER, PCWSTR(k.as_ptr()), PCWSTR(n.as_ptr()), RRF_RT_REG_DWORD, None, Some(&mut v as *mut _ as *mut _), Some(&mut t)) }.is_ok().then_some(v)
+}
+/// `expande`: el texto lleva variables como %SystemRoot%.
+pub fn reg_poner(k: &str, n: &str, v: &str, expande: bool) {
+    let (k, n, v) = (ws(k), ws(n), ws(v));
+    unsafe { let _ = RegSetKeyValueW(HKEY_CURRENT_USER, PCWSTR(k.as_ptr()), PCWSTR(n.as_ptr()), if expande { REG_EXPAND_SZ.0 } else { REG_SZ.0 }, Some(v.as_ptr() as *const _), (v.len() * 2) as u32); }
+}
+pub fn reg_poner_num(k: &str, n: &str, v: u32) {
+    let (k, n) = (ws(k), ws(n));
+    unsafe { let _ = RegSetKeyValueW(HKEY_CURRENT_USER, PCWSTR(k.as_ptr()), PCWSTR(n.as_ptr()), REG_DWORD.0, Some(&v as *const _ as *const _), 4); }
+}
+pub fn reg_quitar(k: &str, n: &str) { let (k, n) = (ws(k), ws(n)); unsafe { let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, PCWSTR(k.as_ptr()), PCWSTR(n.as_ptr())); } }
+/// Lo que había en el registro antes de un cambio nuestro, guardado una sola vez para poder devolverlo.
+pub fn reg_recordar(archivo: &str, claves: &[(String, String)]) {
+    if leer(archivo).is_some() { return; }
+    let v: Vec<serde_json::Value> = claves.iter().map(|(k, n)| { let t = reg_leer_tipo(k, n); serde_json::json!({ "k": k, "n": n, "t": t.as_ref().map(|t| &t.0), "x": t.is_some_and(|t| t.1), "d": reg_num(k, n) }) }).collect();
+    guardar(archivo, &serde_json::Value::Array(v).to_string());
+}
+/// Devuelve lo recordado: lo que no existía se quita.
+pub fn reg_devolver(archivo: &str) -> bool {
+    let Some(v) = leer(archivo).and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()) else { return false };
+    for x in v.as_array().into_iter().flatten() {
+        let (Some(k), Some(n)) = (x["k"].as_str(), x["n"].as_str()) else { continue };
+        match (x["t"].as_str(), x["d"].as_u64()) { (Some(t), _) => reg_poner(k, n, t, x["x"].as_bool() == Some(true)), (_, Some(d)) => reg_poner_num(k, n, d as u32), _ => reg_quitar(k, n) }
+    }
+    borrar(archivo);
+    true
 }
 
 pub fn quiere_titulos() -> bool { leer("titulos.txt").as_deref() != Some("0") }

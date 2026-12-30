@@ -19,11 +19,11 @@ const LISTA: R = R { x: 8.0, y: 62.0, w: 246.0, h: 390.0 };
 /// (nombre, dirección que entiende el shell)
 static APPS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 
-const LUGARES: [(&str, &str); 11] = [
+const LUGARES: [(&str, &str); 12] = [
     ("Documentos", "e:shell:Personal"), ("Imágenes", "e:shell:My Pictures"), ("Música", "e:shell:My Music"),
     ("Descargas", "e:shell:Downloads"), ("Este equipo", "e:shell:MyComputerFolder"), ("", ""),
     ("Configuración", "cmd:config"), ("Panel de control", "control.exe"), ("Símbolo del sistema", "cmd.exe"),
-    ("Ejecutar…", "shell:::{2559a1f3-21d7-11d4-bdaf-00c04f60b9f0}"), ("Salir de Longhorn", "salir"),
+    ("Buscar", "cmd:buscar"), ("Ejecutar…", "cmd:ejecutar"), ("Salir de Longhorn", "salir"),
 ];
 
 #[derive(Clone, Copy, PartialEq)]
@@ -63,11 +63,13 @@ fn cargar() {
                 if let Some(b) = std::env::var_os(var) { accesos(&std::path::Path::new(&b).join(sub), &mut v, 0); }
             }
         }
+        // los accesorios propios van con los demás programas
+        v.extend([("Bloc de notas Longhorn".to_string(), "cmd:bloc".to_string()), ("Calculadora Longhorn".into(), "cmd:calculadora".into()), ("Buscar archivos".into(), "cmd:buscar".into()), ("Reproductor Longhorn".into(), "cmd:musica".into()), ("Cuidado del equipo".into(), "cmd:cuidado".into())]);
         v.sort_by_key(|a| a.0.to_lowercase());
         v.dedup();
         // los iconos se piden ya, para que estén antes de recorrer la lista
         let px = (24.0 * escala()) as i32;
-        for a in v.iter().rev() { imagenes::pedir(HWND(h as *mut _), format!("inicio:{px}:{}", a.1), a.1.clone().into(), px, imagenes::Tipo::Icono); }
+        for a in v.iter().rev().filter(|a| !a.1.starts_with("cmd:")) { imagenes::pedir(HWND(h as *mut _), format!("inicio:{px}:{}", a.1), a.1.clone().into(), px, imagenes::Tipo::Icono); }
         *APPS.lock().unwrap() = v;
         let _ = InvalidateRect(Some(HWND(h as *mut _)), None, false);
     });
@@ -110,17 +112,23 @@ pub fn nombre(i: &IShellItem, f: SIGDN) -> Option<String> {
 
 /// Nombre y entrada de una app según su nombre interno de Windows.
 pub fn app(a: &str) -> Option<(String, String)> { APPS.lock().unwrap().iter().find(|x| x.1.strip_prefix("shell:AppsFolder\\").is_some_and(|i| i.eq_ignore_ascii_case(a))).cloned() }
-pub fn alternar() {
+thread_local! { static DESDE: Cell<HWND> = Cell::default(); }
+/// La barra sobre la que se abrió: la principal, o la de otra pantalla.
+pub fn desde() -> HWND { let h = DESDE.get(); if !h.is_invalid() && unsafe { IsWindow(Some(h)).as_bool() } { h } else { barra::hwnd() } }
+pub fn alternar() { alternar_en(HWND::default()) }
+/// Abre el menú sobre la barra `b`; con una que no existe, sobre la principal.
+pub fn alternar_en(b: HWND) {
     unsafe {
         let h = ventana();
         if abierto() { let _ = ShowWindow(h, SW_HIDE); return; }
+        DESDE.set(b);
         // el clic en «Inicio» ya lo cerró al perder el foco: no reabrir
         if windows::Win32::System::SystemInformation::GetTickCount64() - ES.with(|e| e.cerrado.get()) < 250 { return; }
         ES.with(|e| { e.filtro.borrow_mut().clear(); e.desp.set(0.0); e.meta.set(0.0); e.sel.set(0); e.encima.set(None); });
         cargar();
         let s = escala();
         let mut b = RECT::default();
-        let _ = GetWindowRect(barra::hwnd(), &mut b);
+        let _ = GetWindowRect(desde(), &mut b);
         let (w, a, m) = ((AN * s) as i32, (AL * s) as i32, (8.0 * s) as i32);
         crate::mira::cerrar();
         crate::sonidos::tocar(crate::sonidos::S::Inicio);
@@ -129,7 +137,7 @@ pub fn alternar() {
         if crate::efectos::mueve() {
             // sale desde detrás de la barra
             ES.with(|e| e.abre.set(Some((std::time::Instant::now(), x, y))));
-            let _ = SetWindowPos(h, Some(barra::hwnd()), x, y + (90.0 * s) as i32, w, a, SWP_SHOWWINDOW);
+            let _ = SetWindowPos(h, Some(desde()), x, y + (90.0 * s) as i32, w, a, SWP_SHOWWINDOW);
             SetTimer(Some(h), 7, 10, None);
         } else { let _ = SetWindowPos(h, Some(HWND_TOPMOST), x, y, w, a, SWP_SHOWWINDOW); }
         // Windows solo cede el primer plano a quien generó la última tecla
@@ -138,7 +146,7 @@ pub fn alternar() {
         let _ = InvalidateRect(Some(h), None, false);
     }
 }
-fn cerrar() { unsafe { let _ = ShowWindow(ventana(), SW_HIDE); let _ = InvalidateRect(Some(barra::hwnd()), None, false); } }
+fn cerrar() { unsafe { let _ = ShowWindow(ventana(), SW_HIDE); let _ = InvalidateRect(Some(barra::hwnd()), None, false); } crate::barra2::repintar(); }
 
 /// Busca un programa por su nombre y lo abre. Devuelve cómo se llama.
 pub fn abrir_app(q: &str) -> Option<String> {
@@ -148,11 +156,11 @@ pub fn abrir_app(q: &str) -> Option<String> {
     Some(a.0)
 }
 /// Órdenes que se escriben con «>» delante; también aparecen al buscar por su nombre.
-const ORDENES: [(&str, &str); 31] = [
+const ORDENES: [(&str, &str); 32] = [
     ("Bloquear el equipo", "bloquear"), ("Suspender", "suspender"), ("Apagar", "apagar"), ("Reiniciar", "reiniciar"), ("Cerrar sesión", "sesion"),
     ("Captura de pantalla", "captura"), ("Administrador de tareas", "tareas"), ("Terminal", "terminal"), ("Vaciar la papelera", "papelera"),
     ("Elegir fondo de pantalla", "fondo"), ("Colores de Longhorn", "colores"), ("Modo anime", "anime"), ("Modo juego", "juego"),
-    ("Escritorio Longhorn", "escritorio"), ("Widgets del escritorio", "widgets"), ("Ocultar o mostrar los iconos", "iconos"), ("Ventanas en 3D", "cascada"), ("Fondo Aurora vivo", "aurora"), ("Tsuno paseando", "tsuno"), ("Conversar con Tsuno", "charla"), ("Configuración de Longhorn", "config"), ("Diseño: Longhorn o XP moderno", "diseno"), ("Buscar una versión nueva", "renovar"), ("Sonidos de Longhorn", "sonidos"), ("Movimiento y sonidos", "efectos"), ("Barra lateral", "lateral"), ("Conexiones Wi-Fi", "wifi"), ("Sonido", "sonido"), ("Pantalla", "pantalla"), ("Desinstalar programas", "programas"), ("Salir de Longhorn", "salir"),
+    ("Escritorio Longhorn", "escritorio"), ("Widgets del escritorio", "widgets"), ("Ocultar o mostrar los iconos", "iconos"), ("Ventanas en 3D", "cascada"), ("Fondo Aurora vivo", "aurora"), ("Tsuno paseando", "tsuno"), ("Conversar con Tsuno", "charla"), ("Configuración de Longhorn", "config"), ("Diseño: Longhorn o XP moderno", "diseno"), ("Buscar una versión nueva", "renovar"), ("Sonidos de Longhorn", "sonidos"), ("Movimiento y sonidos", "efectos"), ("Barra lateral", "lateral"), ("Conexiones Wi-Fi", "wifi"), ("Sonido", "sonido"), ("Pantalla", "pantalla"), ("Desinstalar programas", "programas"), ("Ejecutar", "ejecutar"), ("Salir de Longhorn", "salir"),
 ];
 /// Sin tildes ni mayúsculas, para que «musica» encuentre «Música».
 pub fn llano(t: &str) -> String { t.to_lowercase().chars().map(|c| match c { 'á' | 'à' | 'ä' => 'a', 'é' | 'è' | 'ë' => 'e', 'í' | 'ì' | 'ï' => 'i', 'ó' | 'ò' | 'ö' => 'o', 'ú' | 'ù' | 'ü' => 'u', 'ñ' => 'n', c => c }).collect() }
@@ -188,9 +196,9 @@ fn orden(o: &str) {
     match o {
         "bloquear" => unsafe { let _ = windows::Win32::System::Shutdown::LockWorkStation(); },
         "suspender" => { std::thread::spawn(|| unsafe { let _ = windows::Win32::System::Power::SetSuspendState(false, false, false); }); }
-        "apagar" => confirmar("¿Apagar el equipo ahora?", "/s /t 0"),
-        "reiniciar" => confirmar("¿Reiniciar el equipo ahora?", "/r /t 0"),
-        "sesion" => confirmar("¿Cerrar la sesión de Windows?", "/l"),
+        "apagar" => salida(crate::apagar::Que::Apagar),
+        "reiniciar" => salida(crate::apagar::Que::Reiniciar),
+        "sesion" => salida(crate::apagar::Que::Sesion),
         "captura" => abrir("explorer.exe", "ms-screenclip:"),
         "tareas" => abrir("taskmgr.exe", ""),
         "terminal" => crate::ops::terminal(&std::path::PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_else(|| "C:\\".into()))),
@@ -212,10 +220,17 @@ fn orden(o: &str) {
         "renovar" => crate::renueva::buscar_ahora(),
         "iconos" => crate::escritorio::ocultar_iconos(!crate::escritorio::ocultos()),
         "widgets" => barra::menu_luego(1),
-        "wifi" => abrir("explorer.exe", "ms-settings:network-wifi"),
-        "sonido" => abrir("explorer.exe", "ms-settings:sound"),
-        "pantalla" => abrir("explorer.exe", "ms-settings:display"),
-        "programas" => abrir("explorer.exe", "ms-settings:appsfeatures"),
+        "wifi" => crate::config::abrir_config(crate::config::WIFI),
+        "sonido" => crate::config::abrir_config(crate::config::SONIDO),
+        "pantalla" => crate::config::abrir_config(crate::config::PANTALLA),
+        "programas" => crate::config::abrir_config(crate::config::PROGRAMAS),
+        // los accesorios corren cada uno en su proceso
+        "ejecutar" => if crate::windows11::win_r() { crate::marco::lanzar("--ejecutar") } else { abrir("explorer.exe", "shell:::{2559a1f3-21d7-11d4-bdaf-00c04f60b9f0}") },
+        "calculadora" => crate::marco::lanzar("--calculadora"),
+        "bloc" => crate::marco::lanzar("--bloc"),
+        "buscar" => crate::marco::lanzar("--buscar"),
+        "musica" => crate::marco::lanzar("--musica"),
+        "cuidado" => crate::config::abrir_config(crate::config::CUIDADO),
         "salir" => unsafe { PostQuitMessage(0) },
         _ => {}
     }
@@ -276,7 +291,9 @@ fn cosas(e: &E, g: &G, w: f32, h: f32, solo: Option<&[Z]>, z: &mut Vec<(R, Z)>) 
         let vivo = colina && solo.is_some();
         if vivo { crate::diseno::elegido(g, a); } else if solo.is_some() { g.redondo(a, 7.0, 0x805CC2FF, 0x601B6FAE); }
         let orden = id.starts_with("cmd:");
-        if orden || id.starts_with("calc:") {
+        let propio: Option<fn(&G, f32, f32)> = match id.as_str() { "cmd:calculadora" => Some(crate::calculadora::icono), "cmd:bloc" => Some(crate::bloc::icono), "cmd:buscar" => Some(crate::buscador::icono), "cmd:musica" => Some(crate::musica::icono), "cmd:cuidado" => Some(crate::cuidado::icono), _ => None };
+        if let Some(f) = propio { crate::tema::con_piel(crate::tema::Piel::Vidrio, || f(g, a.x + 6.0, a.y + 4.0)); }
+        else if orden || id.starts_with("calc:") {
             let q = r(a.x + 7.0, a.y + 5.0, 20.0, 20.0);
             g.elipse(q, 0xFF7FC4EE, 0xFF145A92);
             g.elipse(r(q.x + 3.0, q.y + 1.0, 14.0, 8.0), 0xA0FFFFFF, 0x08FFFFFF);
@@ -388,12 +405,8 @@ fn dibujar(e: &E, g: &G, w: f32, h: f32) {
     g.borde(r(0.0, 0.0, w, h), 8.0, 0x70CBEBFF);
 }
 
-fn confirmar(q: &str, args: &str) {
-    let u = ws(q);
-    unsafe {
-        if MessageBoxW(None, PCWSTR(u.as_ptr()), w!("Longhorn"), MB_YESNO | MB_ICONQUESTION | MB_TOPMOST | MB_SETFOREGROUND) == IDYES { abrir("shutdown.exe", args); }
-    }
-}
+/// El menú se guarda primero, para que no salga en la pantalla de apagado.
+fn salida(q: crate::apagar::Que) { unsafe { let _ = ShowWindow(ventana(), SW_HIDE); } crate::apagar::abrir(q); }
 fn lanzar(id: &str) {
     // explorer.exe abre las apps de la Tienda y las normales, sin heredar permisos nuestros
     if let Some(o) = id.strip_prefix("cmd:") { return orden(o); }
@@ -410,9 +423,9 @@ fn accion(z: Z) {
             "salir" => unsafe { PostQuitMessage(0) },
             d => match d.strip_prefix("e:") { Some(d) => crate::explorador::abrir_ventana(Some(d)), None => lanzar(d) },
         },
-        Z::Apagar => confirmar("¿Apagar el equipo ahora?", "/s /t 0"),
-        Z::Reiniciar => confirmar("¿Reiniciar el equipo ahora?", "/r /t 0"),
-        Z::Sesion => confirmar("¿Cerrar la sesión de Windows?", "/l"),
+        Z::Apagar => salida(crate::apagar::Que::Apagar),
+        Z::Reiniciar => salida(crate::apagar::Que::Reiniciar),
+        Z::Sesion => salida(crate::apagar::Que::Sesion),
     }
 }
 
@@ -435,7 +448,7 @@ unsafe extern "system" fn wp(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
         WM_TIMER if w.0 == 7 => ES.with(|e| if let Some((t, x, y)) = e.abre.get() {
             let t = t.elapsed().as_secs_f32();
             let k = (1.0 - (t / 0.24).min(1.0)).powi(3);
-            let _ = SetWindowPos(h, Some(barra::hwnd()), x, y + (k * 90.0 * escala()) as i32, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+            let _ = SetWindowPos(h, Some(desde()), x, y + (k * 90.0 * escala()) as i32, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
             rep();
             if t > 0.65 { let _ = KillTimer(Some(h), 7); e.abre.set(None); }
         }),

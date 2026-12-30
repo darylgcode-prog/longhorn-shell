@@ -5,6 +5,7 @@ No modifica archivos del sistema ni pide permisos de administrador.
 
 - **Abrir:** ejecuta `longhorn.exe`.
 - **Instalar:** abre `longhorn.exe` y elige «Instalar». Queda en `%LOCALAPPDATA%\Programs\Longhorn`, en el menú Inicio y en Configuración > Aplicaciones, desde donde se quita. No pide permisos de administrador. «Solo probar» lo usa desde donde está.
+- **Si el antivirus lo bloquea:** Longhorn es nuevo y no lleva firma, así que Windows Defender a veces lo confunde con un virus y lo borra. Al instalar por primera vez se muestra cómo agregar su carpeta (`%LOCALAPPDATA%\Programs\Longhorn`) a las exclusiones, con un botón que abre Seguridad de Windows y otro que copia la carpeta; después queda en Configuración > Privacidad y seguridad. Es opcional y lo haces tú: el programa no toca el antivirus. Defender deja de revisar solo esa carpeta.
 - **Actualizar:** cada seis horas pregunta a GitHub si hay una versión nueva y Tsuno avisa; con un clic se descarga, se comprueba su huella SHA-256 y se reinicia. A mano: clic derecho en la barra > «Buscar una versión nueva». Se apaga en «Efectos y sonidos».
 - **Opciones:** clic derecho en la barra (barra lateral, fondo, iniciar con Windows, salir).
 - **Inicio con Windows:** viene activado y se apaga en ese mismo menú. Deja `longhorn.exe` en una carpeta fija; si lo mueves, ábrelo una vez desde su nuevo lugar.
@@ -32,7 +33,18 @@ Reconoce cualquier cosa a pantalla completa y los juegos en ventana instalados c
 
 ## Configuración
 
-Inicio > «Configuración», o clic derecho en la barra. Lo de Longhorn (diseño, color, barra lateral, efectos, Tsuno), el volumen y el brillo se cambian ahí mismo. Lo de Windows (Wi-Fi, cuentas, privacidad, actualizaciones…) abre su página oficial. Se puede escribir para buscar. La de Windows sigue en «Abrir la de Windows» y con Win+I.
+Inicio > «Configuración», o clic derecho en la barra. Lo de Longhorn (diseño, color, barra lateral, efectos, Tsuno), el volumen y el brillo se cambian ahí mismo. Lo demás de Windows (cuentas, privacidad, actualizaciones…) abre su página oficial. Se puede escribir para buscar. La de Windows sigue en «Abrir la de Windows» y con Win+I.
+
+Estas páginas son propias y no abren la de Windows:
+
+- **Sonido** (Sistema > Sonido): por dónde suena y qué micrófono se usa, con un clic; volumen del micrófono y de cada programa que está sonando.
+- **Pantalla** (Sistema > Pantalla): brillo, resolución y frecuencia. Un cambio queda a prueba: si no se confirma en 15 segundos, la pantalla vuelve sola a como estaba. Con varias pantallas se elige cuál.
+- **Wi-Fi** (Red y Bluetooth > Wi-Fi): las redes a la vista, con su señal. Las que ya tienen clave guardada se conectan ahí mismo; para una nueva se abre el panel de Windows, que es el que pide la clave. Si Windows no deja ver las redes, falta permitir la ubicación a las aplicaciones de escritorio, y la página lleva a ese ajuste.
+- **Aplicaciones instaladas** (Aplicaciones): los programas del equipo con su icono, versión y tamaño. «Desinstalar» pide confirmar con un segundo clic y abre el desinstalador del propio programa. Las aplicaciones de la Tienda se quitan desde la página de Windows.
+- **Cuidado del equipo** (Sistema > Cuidado del equipo, o en la lista de programas de Inicio): cuánto queda libre en cada disco, la memoria en uso y la batería, y desde ahí:
+  - **Limpieza:** archivos temporales y registros de errores con más de un día sin tocarse, y la papelera (que parte sin marcar). Muestra cuánto ocupa cada cosa, «Ver la lista completa» abre en el Bloc de notas todo lo que se borraría, archivo por archivo, y «Borrar» pide confirmar con un segundo clic. Lo que esté en uso se queda donde está. Los archivos del sistema, que piden permiso de administrador, siguen en el Liberador de espacio de Windows.
+  - **Programas al encender:** qué parte solo con Windows, con un interruptor para cada uno. Desactivar no desinstala ni borra nada: se vuelve a activar con el mismo clic. Lo que vale para todos los usuarios se cambia en el Administrador de tareas, y las aplicaciones de la Tienda, en la página de Windows.
+  - **Energía:** el modo (mejor eficiencia, equilibrado o mejor rendimiento) y los planes de energía del equipo, con un clic.
 
 «Pintar los títulos de los programas» colorea la barra de título de los programas que usan la normal de Windows. Los que dibujan la suya, como los navegadores, no cambian.
 
@@ -48,6 +60,36 @@ Configuración > «Estilos», o clic derecho en la barra > «Editor de estilos�
 
 La ventana de Configuración de Windows 11 es de Microsoft y no se puede rediseñar por dentro sin tocar archivos del sistema. Longhorn le cambia lo que acepta desde afuera: transparencia, color del borde y esquinas; al salir la deja como estaba. El modo claro u oscuro y el color de énfasis sí la tiñen por dentro, y valen para todo Windows: se conservan al salir y «Volver a los colores que tenía Windows» los devuelve. Win+I puede abrir la Configuración de Longhorn si lo activas en «Escritorio y barra».
 
+### Vestir a Windows
+
+En Configuración > Aspecto de Windows, cuatro interruptores (apagados al instalar) llevan el estilo de Longhorn a partes que son de Windows: los cursores (flecha, mano y espera propias), los sonidos del sistema, la imagen de la pantalla de bloqueo y el protector de pantalla (la aurora en movimiento, con la hora). Al apagar cada uno, o al desinstalar, vuelve lo que había antes.
+
+### En lugar de las piezas de Windows 11
+
+Estas partes de Windows 11 ya no asoman; cada una se puede apagar en Configuración > Aspecto de Windows:
+
+- **Barra en las otras pantallas:** con dos o más monitores, cada uno lleva su barra de Longhorn, con Inicio, las ventanas que están en esa pantalla y la hora. La de Windows deja de aparecer ahí.
+- **Pantalla de apagado:** al apagar, reiniciar o cerrar sesión, el escritorio se va a gris y aparecen los botones grandes. Se maneja con el mouse o con las flechas, Enter y Esc.
+- **Indicador de volumen:** el que sale al usar las teclas de volumen.
+- **Alt+Tab:** un cuadro con los iconos de las ventanas y el nombre de la elegida. Con un juego delante, vuelve el de Windows.
+- **Avisos de los programas:** salen como globos en la esquina. Un clic abre el programa que avisó. Los avisos con botones (una llamada, un recordatorio) se dejan como los muestra Windows, para poder contestarlos. Todo se lee en el equipo y nada sale de él.
+- **Esquinas de las ventanas:** rectas, pequeñas o redondas en las ventanas de casi todos los programas.
+
+## Accesorios
+
+Programas propios, con el diseño de Longhorn, en lugar de los de Windows:
+
+- **Ejecutar:** Win+R o Inicio > «Ejecutar…». Acepta lo mismo que el de Windows (programas, carpetas, direcciones, `%APPDATA%`…), recuerda lo último que se escribió y avisa ahí mismo si no encuentra algo. Con la flecha abajo se recorren los anteriores. En Configuración > Escritorio y barra se devuelve Win+R al de Windows.
+- **Calculadora Longhorn:** en la lista de programas de Inicio. Las cuatro operaciones, porcentaje, raíz, cuadrado y memoria; se usa con el mouse o con el teclado.
+- **Bloc de notas Longhorn:** en la lista de programas de Inicio. Abre y guarda archivos de texto respetando su codificación, con deshacer, buscar, ajuste de línea y tamaño de letra.
+- **Buscar:** Inicio > «Buscar», o clic derecho en Tsuno > «Buscar un archivo…». Encuentra archivos y carpetas por una parte del nombre mientras escribes; se elige el tipo (documentos, imágenes, música y videos, carpetas, programas) y dónde (tus cosas, Escritorio, Documentos, Descargas o todo el equipo). Tsuno va contando cómo le va. Doble clic o Enter abre; Ctrl+Enter abre la carpeta donde está; el clic derecho trae el menú de Windows. Un clic en el título de una columna ordena. Busca por nombre, no dentro de los archivos, y no mira carpetas ocultas ni del sistema.
+- **Reproductor Longhorn:** en la lista de programas de Inicio. No abre archivos: muestra y maneja lo que ya esté sonando en Spotify, en el navegador o en cualquier programa que avise a Windows de su música. Carátula, título, avance (se puede saltar a otra parte de la canción si el programa lo permite), anterior, pausa, siguiente y el volumen del equipo. Trae cuatro pieles propias al estilo de los reproductores de la época de XP (Laguna, Plata, Oliva y Vidrio), que se cambian con «Piel» o con el clic derecho, y un alfiler para dejarlo siempre a la vista. Las luces se mueven con el volumen de lo que suena; no son un análisis de las frecuencias.
+  - **Pieles de Windows Media Player (.wmz):** el Reproductor también se viste con las pieles clásicas de Windows Media Player. Longhorn no trae ninguna: se agregan desde «Piel» o el clic derecho > «Agregar una piel de Windows Media Player (.wmz)…», o soltando el archivo sobre el Reproductor; quedan en su carpeta de pieles y se eligen desde el mismo menú, que además cambia el tamaño (100 a 300 %). La piel se ve con su forma y funcionan sus botones, sus barras de avance y de volumen, sus textos y sus cajones, incluidos los que se abren deslizándose.
+  - **Los programitas de cada piel** (lo que abre un cajón o cambia un texto) no se entregan al motor de Windows: los corre un intérprete propio, hecho para esto, que solo les deja mover las piezas de la piel y pedir lo mismo que un botón (pausa, siguiente, volumen), y eso último solo cuando haces clic. No pueden leer ni escribir archivos, abrir direcciones ni usar otros programas, y tienen tope de tiempo y de memoria. El archivo .wmz se lee en memoria, sin extraer nada al disco.
+  - **Lo que queda de adorno:** el ecualizador, el balance, la lista de canciones (muestra solo la que suena), el video y la elección de efectos, porque aquí la música la toca otro programa. Las imágenes animadas se ven quietas, y lo que una piel quiere recordar dura mientras está puesta.
+
+Cada uno es una ventana aparte: se ve en la barra con su propio icono y se cierra sin afectar al resto.
+
 ## Buscador de Inicio
 
 Abre Inicio y escribe:
@@ -60,7 +102,7 @@ Abre Inicio y escribe:
 
 - **Programa abierto:** clic derecho en su botón > «Anclar a la barra».
 - **Desde Inicio, el escritorio o el Explorer:** clic derecho > «Anclar a la barra», o arrastra el archivo, programa o carpeta hasta la barra.
-- **Ordenar:** arrastra los botones. **Quitar:** clic derecho > «Desanclar de la barra».
+- **Ordenar:** arrastra cualquier botón a cualquier lugar. Los vecinos se corren deslizándose y el botón cae donde lo sueltes, aunque el mouse se salga de la barra o pases de largo la punta. Un anclado se mueve con todas sus ventanas, y las ventanas de un mismo programa anclado cambian de lugar entre ellas. El orden de los anclados se guarda; el lugar de las ventanas sin anclar dura mientras estén abiertas. **Quitar:** clic derecho > «Desanclar de la barra».
 - La primera vez se traen los programas que tenías anclados en Windows. Los de la Tienda hay que anclarlos de nuevo.
 
 ## Movimiento y sonidos
@@ -80,7 +122,7 @@ Clic derecho en la barra > «Movimiento y sonidos…». Cada cosa se enciende y 
 Tiene energía, ánimo y cariño, y se guardan entre un día y otro. No se enferma ni reclama si no estás.
 
 - **Mimos:** pásale el mouse por la cabeza de lado a lado. Un clic la saluda.
-- **Clic derecho:** conversar, darle una empanada, jugar a la pelota (la pelota también se toma y se lanza), ver cómo está.
+- **Clic derecho:** conversar, buscar un archivo, darle una empanada, jugar a la pelota (la pelota también se toma y se lanza), ver cómo está.
 - **Hay una sola Tsuno:** en modo anime, la quieta de la barra lateral aparece solo si guardas a la que camina. Tiene el mismo menú, con «Que salga a pasear».
 - **Cuando no se ve** (ventana maximizada o guardada), los recordatorios y los avisos de versión llegan en un cartelito en la esquina.
 - **Mientras trabajas** se queda sentada o leyendo y habla poco; con el escritorio libre pasea, sigue el mouse y propone juegos.
@@ -141,7 +183,7 @@ Clic derecho en la barra > «Efecto al cambiar el fondo…», o el botón «Efec
 
 ## Panel rápido, Repisa y módulos
 
-- **Panel rápido:** clic en el parlante de la barra. Volumen, brillo, música, modo juego e historial del portapapeles (se guarda solo en memoria, salvo lo que fijes con el pin).
+- **Panel rápido:** clic en el parlante de la barra. Volumen, brillo, música, modo juego e historial del portapapeles (se guarda solo en memoria, salvo lo que fijes con el pin). Bajo el volumen dice por dónde suena; un clic ahí abre la lista de salidas (parlantes, audífonos, pantalla) y se cambia con otro clic.
 - **Sistema:** un clic abre el Administrador de tareas.
 - **Módulos:** el engranaje de la barra lateral elige cuáles se ven y en qué orden. Se desplaza con la rueda.
 - **Repisa:** suelta archivos de distintas carpetas y luego usa «Arrastrar todo». Guarda dónde están, no los copia. Clic derecho quita uno.

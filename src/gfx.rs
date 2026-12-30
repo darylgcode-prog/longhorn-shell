@@ -59,6 +59,33 @@ impl Pix {
             o
         }
     }
+    /// Como `de_bytes`, pero con los colores exactos y sin multiplicar por la transparencia (AARRGGBB): para las
+    /// pieles de otros reproductores, que marcan lo transparente con un color preciso.
+    pub fn cruda(b: &[u8]) -> Option<Pix> {
+        unsafe {
+            let s = SHCreateMemStream(Some(b))?;
+            let mut img = null_mut();
+            if GdipLoadImageFromStream(&s, &mut img) != Status(0) { return None; }
+            let (mut w, mut h, mut tipo) = (0u32, 0u32, ImageType(0));
+            GdipGetImageWidth(img, &mut w);
+            GdipGetImageHeight(img, &mut h);
+            GdipGetImageType(img, &mut tipo);
+            let mut o = None;
+            // solo mapas de bits: un dibujo vectorial no tiene píxeles que leer
+            if tipo == ImageType(1) && w > 0 && h > 0 && w < 9000 && h < 9000 {
+                let mut d = vec![0u32; (w * h) as usize];
+                let mut bd = BitmapData { Width: w, Height: h, Stride: w as i32 * 4, PixelFormat: 0x26200A, Scan0: d.as_mut_ptr() as *mut _, Reserved: 0 };
+                let rc = Rect { X: 0, Y: 0, Width: w as i32, Height: h as i32 };
+                // leer (1) a un búfer nuestro (4), en 32 bits con transparencia sin multiplicar
+                if GdipBitmapLockBits(img as *mut GpBitmap, &rc, 1 | 4, 0x26200A, &mut bd) == Status(0) {
+                    GdipBitmapUnlockBits(img as *mut GpBitmap, &mut bd);
+                    o = Some(Pix { w: w as i32, h: h as i32, d });
+                }
+            }
+            GdipDisposeImage(img);
+            o
+        }
+    }
     pub fn reducir(&self, w: i32, h: i32) -> Pix {
         let (w, h) = (w.max(1), h.max(1));
         let mut p = Pix { w, h, d: vec![0; (w * h) as usize] };
@@ -81,6 +108,19 @@ impl Pix {
             if d.iter().all(|p| p >> 24 == 0) { d.iter_mut().for_each(|p| *p |= 0xFF00_0000); }
             Some(Pix { w, h, d })
         }
+    }
+    /// Deja el color multiplicado por la transparencia, que es como se dibuja aquí. Windows entrega los iconos
+    /// sin multiplicar, y así el borde suavizado salía con puntos de colores que no eran del icono.
+    /// `siempre`: se sabe que viene sin multiplicar; si no, solo se hace cuando algún píxel lo delata.
+    pub fn multiplicada(mut self, siempre: bool) -> Pix {
+        let suelto = |q: &u32| (q >> 16 & 255).max(q >> 8 & 255).max(q & 255) > q >> 24;
+        if siempre || self.d.iter().any(suelto) {
+            for q in &mut self.d {
+                let (v, a) = (*q, *q >> 24);
+                if a < 255 { let k = |s: u32| ((v >> s & 255) * a + 127) / 255 << s; *q = a << 24 | k(16) | k(8) | k(0); }
+            }
+        }
+        self
     }
     /// Se dibuja sobre negro y sobre blanco para deducir la transparencia de cualquier icono.
     pub fn de_hicon(i: HICON, px: i32) -> Option<Pix> {
@@ -139,7 +179,7 @@ pub fn imagen_de(item: &IShellItem, px: i32, modo: SIIGBF) -> Option<Pix> {
     unsafe {
         if let std::result::Result::Ok(f) = item.cast::<IShellItemImageFactory>() {
             if let std::result::Result::Ok(b) = f.GetImage(SIZE { cx: px, cy: px }, modo) {
-                let p = if b.is_invalid() { None } else { Pix::de_hbitmap(b) };
+                let p = if b.is_invalid() { None } else { Pix::de_hbitmap(b) }.map(|p| p.multiplicada(modo == SIIGBF_ICONONLY));
                 let _ = DeleteObject(b.into());
                 if p.is_some() { return p; }
             }
@@ -283,6 +323,94 @@ impl G {
             fu as usize
         }));
         f(p as *mut GpFont);
+    }
+    /// Letra de ancho fijo, para el bloc de notas: no depende de la letra elegida para la parte.
+    fn fuente_fija(&self, tam: f32, f: impl FnOnce(*mut GpFont, *mut GpStringFormat)) {
+        thread_local! { static FORMATO: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+        let p = FUENTES.with(|m| *m.borrow_mut().entry((tam.to_bits(), false, 255)).or_insert_with(|| unsafe {
+            let mut fam = null_mut();
+            let n = crate::sistema::ws("Consolas");
+            if GdipCreateFontFamilyFromName(PCWSTR(n.as_ptr()), null_mut(), &mut fam) != Status(0) { GdipGetGenericFontFamilyMonospace(&mut fam); }
+            let mut fu = null_mut();
+            GdipCreateFont(fam, tam, 0, UnitWorld, &mut fu);
+            GdipDeleteFontFamily(fam);
+            fu as usize
+        }));
+        if FORMATO.get() == 0 {
+            unsafe {
+                // el formato tipográfico no agrega márgenes: cada letra avanza lo mismo
+                let (mut base, mut f) = (null_mut(), null_mut());
+                GdipStringFormatGetGenericTypographic(&mut base);
+                GdipCloneStringFormat(base, &mut f);
+                GdipSetStringFormatFlags(f, 0x4 | 0x800 | 0x1000 | 0x4000);
+                FORMATO.set(f as usize);
+            }
+        }
+        f(p as *mut GpFont, FORMATO.get() as *mut GpStringFormat);
+    }
+    /// Escribe desde la esquina `x`, `y`, sin recortar ni ajustar.
+    pub fn texto_fijo(&self, t: &str, x: f32, y: f32, tam: f32, c: u32) {
+        let u: Vec<u16> = t.encode_utf16().collect();
+        self.fuente_fija(tam, |fu, f| self.solido(c, |b| unsafe {
+            let q = RectF { X: x, Y: y, Width: 0.0, Height: 0.0 };
+            GdipDrawString(self.gp, PCWSTR(u.as_ptr()), u.len() as i32, fu, &q, f, b);
+        }));
+    }
+    /// Lo que avanza cada letra de ancho fijo.
+    pub fn paso_fijo(&self, tam: f32) -> f32 {
+        let u: Vec<u16> = "0000000000000000".encode_utf16().collect();
+        let mut q = RectF::default();
+        self.fuente_fija(tam, |fu, f| unsafe {
+            let z = RectF { X: 0.0, Y: 0.0, Width: 0.0, Height: 0.0 };
+            GdipMeasureString(self.gp, PCWSTR(u.as_ptr()), u.len() as i32, fu, &z, f, &mut q, null_mut(), null_mut());
+        });
+        q.Width / 16.0
+    }
+    /// Letra pedida por su nombre: las pieles de otros reproductores traen la suya. `estilo`: 1 negrita, 2 cursiva,
+    /// 4 subrayada. Si la letra no está en el equipo, sale una sin adornos.
+    fn fuente_de(&self, letra: &str, tam: f32, estilo: i32, f: impl FnOnce(*mut GpFont, *mut GpStringFormat)) {
+        thread_local! {
+            static LETRAS: std::cell::RefCell<std::collections::HashMap<(String, u32, i32), usize>> = Default::default();
+            static FORMATO: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        }
+        let p = LETRAS.with(|m| *m.borrow_mut().entry((letra.to_lowercase(), tam.to_bits(), estilo)).or_insert_with(|| unsafe {
+            let mut fam = null_mut();
+            let n = crate::sistema::ws(letra);
+            if GdipCreateFontFamilyFromName(PCWSTR(n.as_ptr()), null_mut(), &mut fam) != Status(0) { GdipGetGenericFontFamilySansSerif(&mut fam); }
+            let mut fu = null_mut();
+            // no todas las letras traen negrita o cursiva
+            if GdipCreateFont(fam, tam, estilo, UnitWorld, &mut fu) != Status(0) { GdipCreateFont(fam, tam, 0, UnitWorld, &mut fu); }
+            GdipDeleteFontFamily(fam);
+            fu as usize
+        }));
+        if FORMATO.get() == 0 {
+            unsafe {
+                let (mut base, mut f) = (null_mut(), null_mut());
+                GdipStringFormatGetGenericTypographic(&mut base);
+                GdipCloneStringFormat(base, &mut f);
+                GdipSetStringFormatFlags(f, 0x800 | 0x1000 | 0x4000);
+                FORMATO.set(f as usize);
+            }
+        }
+        if p != 0 { f(p as *mut GpFont, FORMATO.get() as *mut GpStringFormat); }
+    }
+    /// Escribe con esa letra desde la esquina `x`, `y`, sin recortar ni ajustar.
+    pub fn texto_de(&self, t: &str, x: f32, y: f32, letra: &str, tam: f32, estilo: i32, c: u32) {
+        let u: Vec<u16> = t.encode_utf16().collect();
+        self.fuente_de(letra, tam, estilo, |fu, f| self.solido(c, |b| unsafe {
+            let q = RectF { X: x, Y: y, Width: 0.0, Height: 0.0 };
+            GdipDrawString(self.gp, PCWSTR(u.as_ptr()), u.len() as i32, fu, &q, f, b);
+        }));
+    }
+    /// Cuánto mide de ancho un texto con esa letra.
+    pub fn ancho_de(&self, t: &str, letra: &str, tam: f32, estilo: i32) -> f32 {
+        let u: Vec<u16> = t.encode_utf16().collect();
+        let mut q = RectF::default();
+        self.fuente_de(letra, tam, estilo, |fu, f| unsafe {
+            let z = RectF { X: 0.0, Y: 0.0, Width: 0.0, Height: 0.0 };
+            GdipMeasureString(self.gp, PCWSTR(u.as_ptr()), u.len() as i32, fu, &z, f, &mut q, null_mut(), null_mut());
+        });
+        q.Width
     }
     /// Texto con sombra suave: se lee sobre cualquier fondo transparente.
     pub fn texto_v(&self, t: &str, a: R, tam: f32, c: u32, negrita: bool, al: Al) {
@@ -478,6 +606,23 @@ pub fn pintar(hwnd: HWND, s: f32, f: impl FnOnce(&G, f32, f32)) {
         let _ = EndPaint(hwnd, &ps);
         #[cfg(feature = "volcar")]
         { let mut c = [0u16; 64]; let n = GetClassNameW(hwnd, &mut c) as usize; crate::transicion::traza(&format!("P {} {}", String::from_utf16_lossy(&c[..n]), reloj.elapsed().as_micros())); }
+    }
+}
+
+/// Guarda una imagen opaca como JPEG de buena calidad.
+pub fn guardar_jpg(i: &Pix, ruta: &std::path::Path) -> bool {
+    unsafe {
+        let mut b = null_mut();
+        // 32 bits sin transparencia
+        GdipCreateBitmapFromScan0(i.w, i.h, i.w * 4, 0x0002_2009, Some(i.d.as_ptr() as *const u8), &mut b);
+        if b.is_null() { return false; }
+        let jpeg = GUID::from_u128(0x557cf401_1a04_11d3_9a73_0000f81ef32e);
+        let calidad = 93u32;
+        let p = EncoderParameters { Count: 1, Parameter: [EncoderParameter { Guid: GUID::from_u128(0x1d5be4b5_fa4a_452d_9cdd_5db35105e7eb), NumberOfValues: 1, Type: 4, Value: &calidad as *const _ as *mut _ }] };
+        let r = crate::sistema::ws(&ruta.to_string_lossy());
+        let ok = GdipSaveImageToFile(b as *mut GpImage, PCWSTR(r.as_ptr()), &jpeg, &p).0 == 0;
+        GdipDisposeImage(b as *mut GpImage);
+        ok
     }
 }
 

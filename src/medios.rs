@@ -16,26 +16,48 @@ use windows::Win32::System::Com::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 #[derive(Clone, Default)]
-pub struct Musica { pub titulo: String, pub artista: String, pub sonando: bool, pub tapa: Option<Arc<Pix>>, /** segundos: por dónde va y cuánto dura */ pub va: f32, pub dura: f32, pub leido: Option<std::time::Instant> }
+pub struct Musica { pub titulo: String, pub artista: String, pub sonando: bool, pub tapa: Option<Arc<Pix>>, /** segundos: por dónde va y cuánto dura */ pub va: f32, pub dura: f32, pub leido: Option<std::time::Instant>, /** el programa donde suena */ pub app: String }
 impl Musica { pub fn ahora(&self) -> f32 { self.va + if self.sonando { self.leido.map_or(0.0, |t| t.elapsed().as_secs_f32()) } else { 0.0 } } }
 static ACTUAL: Mutex<Option<Musica>> = Mutex::new(None);
 static SUENA: AtomicBool = AtomicBool::new(false);
 static ORDENES: Mutex<Option<Sender<Orden>>> = Mutex::new(None);
 #[derive(Clone, Copy, PartialEq)]
-pub enum Orden { Pausa, Siguiente, Anterior }
+pub enum Orden { Pausa, Siguiente, Anterior, /** saltar a este segundo de la canción */ Ir(f32) }
+/// En las pruebas: una canción inventada, para no mostrar ni tocar lo que se esté oyendo de verdad.
+static FALSA: AtomicBool = AtomicBool::new(false);
+pub fn falsa() -> bool { FALSA.load(Relaxed) }
 
 pub fn musica() -> Option<Musica> { ACTUAL.lock().unwrap().clone() }
 pub fn sonando() -> bool { SUENA.load(Relaxed) }
 pub fn mandar(o: Orden) {
+    if falsa() {
+        if let Some(m) = ACTUAL.lock().unwrap().as_mut() {
+            m.va = match o { Orden::Pausa => m.ahora(), Orden::Ir(s) => s, _ => 0.0 };
+            m.leido = Some(std::time::Instant::now());
+            match o { Orden::Pausa => m.sonando = !m.sonando, Orden::Siguiente => m.titulo = "Otra canción de prueba".into(), Orden::Anterior => m.titulo = "Canción de prueba".into(), Orden::Ir(_) => {} }
+            SUENA.store(m.sonando, Relaxed);
+        }
+        return;
+    }
     if let Some(s) = &*ORDENES.lock().unwrap() { if s.send(o).is_ok() { return; } }
     // sin el servicio de medios de Windows quedan las teclas multimedia
-    teclas(&[match o { Orden::Pausa => VK_MEDIA_PLAY_PAUSE, Orden::Siguiente => VK_MEDIA_NEXT_TRACK, Orden::Anterior => VK_MEDIA_PREV_TRACK }]);
+    teclas(&[match o { Orden::Pausa => VK_MEDIA_PLAY_PAUSE, Orden::Siguiente => VK_MEDIA_NEXT_TRACK, Orden::Anterior => VK_MEDIA_PREV_TRACK, Orden::Ir(_) => return }]);
 }
 pub fn iniciar() {
     #[cfg(feature = "volcar")]
     if std::path::Path::new("Z:\\tmp\\musica_prueba").exists() {
-        *ACTUAL.lock().unwrap() = Some(Musica { titulo: "Canción de prueba".into(), artista: "Artista de ejemplo".into(), sonando: true, tapa: Pix::de_bytes(crate::anime::FONDO).map(|p| Arc::new(p.reducir(160, 90))), va: 0.0, dura: 180.0, leido: Some(std::time::Instant::now()) });
+        *ACTUAL.lock().unwrap() = Some(Musica { titulo: "Canción de prueba".into(), artista: "Artista de ejemplo".into(), sonando: true, tapa: Pix::de_bytes(crate::anime::FONDO).map(|p| Arc::new(p.reducir(160, 90))), va: 0.0, dura: 180.0, leido: Some(std::time::Instant::now()), app: String::new() });
         SUENA.store(true, Relaxed);
+        return;
+    }
+    #[cfg(feature = "volcar")]
+    if let Some(v) = std::env::var_os("LH_MUSICA_FALSA") {
+        FALSA.store(true, Relaxed);
+        // «nada»: como cuando no suena ninguna
+        if v != "nada" {
+            *ACTUAL.lock().unwrap() = Some(Musica { titulo: "Canción de prueba con un nombre bien largo, para que se deslice".into(), artista: "Artista de ejemplo".into(), sonando: true, tapa: Pix::de_bytes(crate::anime::FONDO).map(|p| Arc::new(p.reducir(160, 90))), va: 42.0, dura: 215.0, leido: Some(std::time::Instant::now()), app: "Spotify".into() });
+            SUENA.store(true, Relaxed);
+        }
         return;
     }
     let (s, r) = channel();
@@ -51,7 +73,7 @@ pub fn iniciar() {
             SUENA.store(m.as_ref().is_some_and(|m| m.sonando), Relaxed);
             *ACTUAL.lock().unwrap() = m.filter(|m| !m.titulo.is_empty());
             if let Ok(o) = r.recv_timeout(Duration::from_millis(if juego() { 5000 } else { 1000 })) {
-                if let Some(s) = s { let _ = (|| match o { Orden::Pausa => s.TryTogglePlayPauseAsync()?.join(), Orden::Siguiente => s.TrySkipNextAsync()?.join(), Orden::Anterior => s.TrySkipPreviousAsync()?.join() })(); }
+                if let Some(s) = s { let _ = (|| match o { Orden::Pausa => s.TryTogglePlayPauseAsync()?.join(), Orden::Siguiente => s.TrySkipNextAsync()?.join(), Orden::Anterior => s.TrySkipPreviousAsync()?.join(), Orden::Ir(x) => s.TryChangePlaybackPositionAsync((x.max(0.0) as f64 * 1e7) as i64)?.join() })(); }
                 std::thread::sleep(Duration::from_millis(150));
             }
         }
@@ -60,7 +82,7 @@ pub fn iniciar() {
 fn leer_sesion(s: &GlobalSystemMediaTransportControlsSession, clave: &mut String) -> Result<Musica> {
     let p = s.TryGetMediaPropertiesAsync()?.join()?;
     let sonando = s.GetPlaybackInfo()?.PlaybackStatus()? == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
-    let mut m = Musica { titulo: p.Title()?.to_string(), artista: p.Artist().map(|a| a.to_string()).unwrap_or_default(), sonando, tapa: None, ..Default::default() };
+    let mut m = Musica { titulo: p.Title()?.to_string(), artista: p.Artist().map(|a| a.to_string()).unwrap_or_default(), sonando, tapa: None, app: s.SourceAppUserModelId().map(|a| nombre_app(&a.to_string())).unwrap_or_default(), ..Default::default() };
     if let Ok(t) = s.GetTimelineProperties() {
         let seg = |d: windows::core::Result<windows::Foundation::TimeSpan>| d.map_or(0.0, |d| d.Duration as f64 / 1e7);
         let (mut va, dura) = (seg(t.Position()), seg(t.EndTime()));
@@ -90,6 +112,30 @@ fn leer_sesion(s: &GlobalSystemMediaTransportControlsSession, clave: &mut String
     Ok(m)
 }
 
+/// El nombre corriente del programa que suena, a partir de cómo se identifica ante Windows.
+fn nombre_app(id: &str) -> String {
+    let m = id.to_lowercase();
+    for (clave, nombre) in [("spotify", "Spotify"), ("chrome", "Google Chrome"), ("msedge", "Microsoft Edge"), ("firefox", "Firefox"), ("opera", "Opera"), ("brave", "Brave"), ("vlc", "VLC"), ("zunemusic", "Reproductor multimedia"), ("zunevideo", "Películas y TV"), ("itunes", "iTunes"), ("applemusic", "Apple Music"), ("deezer", "Deezer"), ("tidal", "TIDAL"), ("youtube", "YouTube"), ("longhorn", "Longhorn")] { if m.contains(clave) { return nombre.into(); } }
+    // «Programa.exe», o lo que va tras el «!» en las aplicaciones de la Tienda
+    let t = id.rsplit(['!', '\\']).next().unwrap_or(id).trim_end_matches(".exe").trim_end_matches(".EXE");
+    if t.len() > 28 || t.contains('_') { String::new() } else { t.to_string() }
+}
+thread_local! { static MEDIDOR: std::cell::RefCell<Option<(Endpoints::IAudioMeterInformation, std::time::Instant)>> = const { std::cell::RefCell::new(None) }; }
+/// Qué tan fuerte suena el equipo en este instante, de 0 a 1 (izquierda, derecha). Es el mismo medidor que mueve las
+/// barritas del mezclador de Windows: no graba ni guarda nada.
+pub fn pico() -> Option<(f32, f32)> {
+    MEDIDOR.with_borrow_mut(|m| unsafe {
+        // cada tanto se pide de nuevo, por si cambió la salida de audio
+        if m.as_ref().map_or(true, |x| x.1.elapsed().as_secs() >= 5) {
+            let e: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
+            *m = Some((e.GetDefaultAudioEndpoint(eRender, eMultimedia).ok()?.Activate(CLSCTX_ALL, None).ok()?, std::time::Instant::now()));
+        }
+        let x = &m.as_ref()?.0;
+        let n = x.GetMeteringChannelCount().unwrap_or(0) as usize;
+        let mut c = vec![0f32; n.clamp(1, 16)];
+        if n >= 2 && n <= 16 && x.GetChannelsPeakValues(&mut c).is_ok() { Some((c[0], c[1])) } else { let p = x.GetPeakValue().ok()?; Some((p, p)) }
+    })
+}
 fn parlante() -> Result<IAudioEndpointVolume> {
     unsafe {
         let e: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;

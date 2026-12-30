@@ -183,7 +183,7 @@ pub fn libre(p: &Path, dir: bool) -> PathBuf {
 // ---------- búsqueda ----------
 struct Indice { raices: Vec<PathBuf>, v: RwLock<Vec<Entrada>>, listo: AtomicBool, parar: AtomicBool, nacido: Instant }
 static INDICE: LazyLock<Mutex<Option<Arc<Indice>>>> = LazyLock::new(Default::default);
-const TOPE: usize = 5000;
+pub const TOPE: usize = 5000;
 
 fn indice(raices: Vec<PathBuf>) -> Arc<Indice> {
     let mut i = INDICE.lock().unwrap();
@@ -212,8 +212,20 @@ fn indice(raices: Vec<PathBuf>) -> Arc<Indice> {
     });
     n
 }
-/// Busca por nombre; todas las palabras deben aparecer. Va enviando resultados mientras indexa.
-pub fn buscar(h: isize, panel: u32, gen: Arc<AtomicU32>, raices: Vec<PathBuf>, q: &str) {
+/// Los tipos que ofrece el buscador: 0 todo, 1 documentos, 2 imágenes, 3 música y videos, 4 carpetas, 5 programas.
+pub fn de_clase(e: &Entrada, c: u8) -> bool {
+    if c == 0 || c == 4 { return c == 0 || e.dir; }
+    if e.dir { return false; }
+    let x = e.min.rsplit_once('.').map_or("", |p| p.1);
+    match c {
+        1 => matches!(x, "doc" | "docx" | "pdf" | "txt" | "rtf" | "odt" | "xls" | "xlsx" | "csv" | "ods" | "ppt" | "pptx" | "odp" | "md" | "epub"),
+        2 => matches!(x, "png" | "jpg" | "jpeg" | "gif" | "bmp" | "webp" | "heic" | "tif" | "tiff" | "svg" | "ico" | "avif" | "jfif" | "psd"),
+        3 => matches!(x, "mp3" | "wav" | "flac" | "m4a" | "ogg" | "wma" | "aac" | "opus" | "mp4" | "mkv" | "avi" | "mov" | "webm" | "wmv" | "m4v" | "mpg" | "mpeg" | "3gp"),
+        _ => matches!(x, "exe" | "lnk" | "msi" | "bat" | "cmd" | "appref-ms"),
+    }
+}
+/// Busca por nombre; todas las palabras deben aparecer. Va enviando resultados mientras indexa. `clase`: ver `de_clase`.
+pub fn buscar(h: isize, panel: u32, gen: Arc<AtomicU32>, raices: Vec<PathBuf>, q: &str, clase: u8) {
     let g = gen.fetch_add(1, Relaxed) + 1;
     let pal: Vec<String> = q.to_lowercase().split_whitespace().map(String::from).collect();
     std::thread::spawn(move || {
@@ -224,7 +236,7 @@ pub fn buscar(h: isize, panel: u32, gen: Arc<AtomicU32>, raices: Vec<PathBuf>, q
             {
                 let v = ix.v.read().unwrap();
                 while i < v.len() && res.len() < TOPE {
-                    if pal.iter().all(|p| v[i].min.contains(p.as_str())) { res.push(v[i].clone()); }
+                    if de_clase(&v[i], clase) && pal.iter().all(|p| v[i].min.contains(p.as_str())) { res.push(v[i].clone()); }
                     i += 1;
                 }
             }
@@ -319,4 +331,17 @@ pub fn en_lote(v: &[Entrada], patron: &str) -> Vec<(PathBuf, PathBuf)> {
         let n = patron.replace("{n}", &format!("{:0cifras$}", i + 1)).replace("{nombre}", &base);
         (e.ruta.clone(), e.ruta.with_file_name(format!("{}{ext}", n.trim())))
     }).collect()
+}
+#[cfg(test)]
+mod pruebas_clase {
+    use super::*;
+    #[test]
+    fn cada_cosa_en_su_tipo() {
+        let e = |n: &str, dir: bool| Entrada { nombre: n.into(), min: n.to_lowercase(), dir, ..Default::default() };
+        assert!(de_clase(&e("Informe.PDF", false), 1) && !de_clase(&e("Informe.PDF", false), 2));
+        assert!(de_clase(&e("foto.jpeg", false), 2) && de_clase(&e("tema.mp3", false), 3) && de_clase(&e("Juego.lnk", false), 5));
+        // una carpeta llamada «fotos.jpg» sigue siendo una carpeta
+        assert!(de_clase(&e("fotos.jpg", true), 4) && !de_clase(&e("fotos.jpg", true), 2) && !de_clase(&e("a.txt", false), 4));
+        assert!(de_clase(&e("sin_extension", false), 0) && !de_clase(&e("sin_extension", false), 1));
+    }
 }

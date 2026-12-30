@@ -285,13 +285,13 @@ fn soltar_en(h: HWND, p: POINT, fin: bool) -> Option<PathBuf> {
     dest
 }
 
-fn tam(b: u64) -> String {
+pub(crate) fn tam(b: u64) -> String {
     let mut v = b as f64;
     if b < 1024 { return format!("{b} bytes"); }
     for u in ["", "KB", "MB", "GB", "TB"] { if v < 1024.0 { return format!("{v:.1} {u}").replace('.', ","); } v /= 1024.0; }
     format!("{v:.0} PB")
 }
-fn fecha(t: u64) -> String {
+pub(crate) fn fecha(t: u64) -> String {
     if t & !LOCAL == 0 { return String::new(); }
     let q = t & !LOCAL;
     let f = FILETIME { dwLowDateTime: q as u32, dwHighDateTime: (q >> 32) as u32 };
@@ -424,7 +424,7 @@ impl E {
         if q.trim().is_empty() { let h = self.h; self.pm().cargar(h, o); return; }
         let raices = match &p.lugar { Lugar::Equipo => todas, Lugar::Dir(d) => vec![d.clone()], Lugar::Zip(..) => return };
         (p.cargando, p.fallo) = (true, None);
-        buscar(h, p.id, p.gen.clone(), raices, &q);
+        buscar(h, p.id, p.gen.clone(), raices, &q, 0);
     }
     fn modal(&self) -> bool { self.dlg.is_some() || self.asp.is_some() }
     fn personalizar(&mut self, rutas: Vec<PathBuf>) {

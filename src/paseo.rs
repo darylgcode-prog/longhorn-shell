@@ -508,7 +508,7 @@ pub fn menu(h: HWND, propia: bool) {
     unsafe { let _ = SetForegroundWindow(h); }
     let paseando = on(K::Paseo);
     let bola = if BOLA.with_borrow(|b| b.is_some()) { "Guardar la pelota" } else { "Jugar a la pelota" };
-    let mut v = vec![("Conversar…", true), ("Darle una empanada", true), (bola, true), ("Cómo está y qué recuerda", true), ("", false)];
+    let mut v = vec![("Conversar…", true), ("Buscar un archivo…", true), ("Darle una empanada", true), (bola, true), ("Cómo está y qué recuerda", true), ("", false)];
     if propia { v.extend([("Siéntate un rato", true), ("Anda a pasear", true), ("", false), ("Guardar a Tsuno", true)]); }
     else { v.push((if paseando { "Que deje de pasear" } else { "Que salga a pasear" }, true)); }
     // si se le pide algo que se hace caminando, sale primero
@@ -518,14 +518,15 @@ pub fn menu(h: HWND, propia: bool) {
     };
     match ops::menu_simple(h, &v) {
         Some(0) => crate::charla::abrir_charla(0),
-        Some(1) => { if !paseando { poner(K::Paseo, true); } alimentar() }
-        Some(2) => if bola.starts_with("Guardar") || sale() { pelota() },
-        Some(3) => crate::charla::abrir_charla(1),
-        Some(5) if propia => editar(|a| { a.gesto.0 = Gesto::Ninguno; a.q = Q::Sentada; a.hasta = ya() + 180_000; }),
-        Some(5) if paseando => poner(K::Paseo, false),
-        Some(5) => { sale(); }
-        Some(6) => editar(|a| { a.q = if a.base != 0 { Q::Cae(0.0) } else { Q::Parada }; a.base = 0; a.hasta = 0; }),
-        Some(8) => poner(K::Paseo, false),
+        Some(1) => crate::marco::lanzar("--buscar"),
+        Some(2) => { if !paseando { poner(K::Paseo, true); } alimentar() }
+        Some(3) => if bola.starts_with("Guardar") || sale() { pelota() },
+        Some(4) => crate::charla::abrir_charla(1),
+        Some(6) if propia => editar(|a| { a.gesto.0 = Gesto::Ninguno; a.q = Q::Sentada; a.hasta = ya() + 180_000; }),
+        Some(6) if paseando => poner(K::Paseo, false),
+        Some(6) => { sale(); }
+        Some(7) => editar(|a| { a.q = if a.base != 0 { Q::Cae(0.0) } else { Q::Parada }; a.base = 0; a.hasta = 0; }),
+        Some(9) => poner(K::Paseo, false),
         _ => {}
     }
 }

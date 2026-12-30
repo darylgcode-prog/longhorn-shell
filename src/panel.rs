@@ -11,13 +11,13 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const AN: f32 = 348.0;
-const AL: f32 = 472.0;
+const AL: f32 = 500.0;
 const FILA: f32 = 40.0;
 const CIAN: u32 = 0xFF8FD8FF;
 const LISTA: R = R { x: 12.0, y: 56.0, w: AN - 24.0, h: AL - 108.0 };
 
 #[derive(Clone, Copy, PartialEq)]
-enum Z { Rapidos, Portapapeles, Wifi, Bluetooth, Luz, Juego, Captura, Anime, Mudo, Volumen, Brillo, Musica(Orden), Avisos, Windows, Ajustes, Copia(usize), Fijar(usize), Quitar(usize), Vaciar }
+enum Z { Rapidos, Portapapeles, Wifi, Bluetooth, Luz, Juego, Captura, Anime, Mudo, Volumen, /** la fila que dice por dónde suena */ Salidas, Salida(usize), MasSonido, /** clic fuera de la lista abierta */ Fuera, Brillo, Musica(Orden), Avisos, Windows, Ajustes, Copia(usize), Fijar(usize), Quitar(usize), Vaciar }
 
 #[derive(Clone)]
 struct Copia { t: String, fija: bool }
@@ -29,6 +29,8 @@ thread_local! {
     static TIRA: Cell<Option<Z>> = const { Cell::new(None) };
     static VOL: Cell<Option<(f32, bool)>> = const { Cell::new(None) };
     static PORTA: Cell<bool> = const { Cell::new(false) };
+    /// la lista de salidas de sonido está abierta
+    static SALIDAS: Cell<bool> = const { Cell::new(false) };
     static COPIAS: RefCell<Vec<Copia>> = RefCell::default();
     static DESP: Cell<f32> = const { Cell::new(0.0) };
     static CERRADO: Cell<u64> = const { Cell::new(0) };
@@ -55,6 +57,7 @@ pub fn alternar(portapapeles: bool) {
         if abierto() { cerrar(); return; }
         if GetTickCount64() - CERRADO.get() < 250 { return; }
         PORTA.set(portapapeles);
+        SALIDAS.set(false);
         DESP.set(0.0);
         VOL.set(medios::volumen());
         medios::poner_brillo(None);
@@ -89,7 +92,7 @@ fn anotar() {
 }
 fn guardar_fijas() { COPIAS.with_borrow(|v| guardar("fijados.json", &serde_json::to_string(&v.iter().filter(|c| c.fija).map(|c| &c.t).collect::<Vec<_>>()).unwrap_or_default())); }
 
-fn deslizador(g: &G, a: R, v: f32, vivo: bool) {
+pub fn deslizador(g: &G, a: R, v: f32, vivo: bool) {
     let c = r(a.x, a.y + a.h / 2.0 - 4.0, a.w, 8.0);
     g.redondo(c, 4.0, 0xA0020812, 0x60305878);
     if !vivo { return; }
@@ -173,8 +176,20 @@ fn contenido(g: &G, w: f32, h: f32) {
     deslizador(g, a, v.map_or(0.0, |v| if v.1 { 0.0 } else { v.0 }), v.is_some());
     g.texto_v(&v.map_or("—".into(), |v| format!("{:.0}%", v.0 * 100.0)), r(w - 56.0, y, 42.0, 30.0), 12.5, 0xFFFFFFFF, false, Al::Der);
     z.push((r(a.x - 10.0, a.y, a.w + 20.0, a.h), Z::Volumen));
+    // por dónde suena: un clic abre la lista de salidas
+    let sal = crate::ajustes::solo_salidas();
+    let abierta = SALIDAS.get() && !sal.is_empty();
+    let dq = r(DESL.0 - 6.0, y + 31.0, w - DESL.0 - 8.0, 24.0);
+    if abierta || sobre == Some(Z::Salidas) { pildora(g, dq, 9.0, abierta); } else { g.redondo(dq, 9.0, 0x26FFFFFF, 0x0EFFFFFF); }
+    g.texto_v(sal.iter().find(|a| a.en_uso).or(sal.first()).map_or("Sin salida de sonido", |a| a.nombre.as_str()), r(dq.x + 10.0, dq.y, dq.w - 36.0, dq.h), 11.5, 0xFFDCEEFA, false, Al::Izq);
+    if !sal.is_empty() {
+        let (fx, fy, d) = (dq.x + dq.w - 15.0, dq.y + 12.0, if abierta { -2.5 } else { 2.5 });
+        g.linea(fx - 4.5, fy - d, fx, fy + d, 0xFFFFFFFF, 1.6);
+        g.linea(fx + 4.5, fy - d, fx, fy + d, 0xFFFFFFFF, 1.6);
+        z.push((dq, Z::Salidas));
+    }
     let b = medios::brillo();
-    let y = y + 34.0;
+    let y = y + 62.0;
     let c = if b.is_some() { 0xFFFFFFFF } else { 0x60FFFFFF };
     g.aro(r(26.0, y + 10.0, 10.0, 10.0), c, 1.6);
     for i in 0..8 { let t = i as f32 * 0.785; g.linea(31.0 + t.cos() * 8.0, y + 15.0 + t.sin() * 8.0, 31.0 + t.cos() * 10.5, y + 15.0 + t.sin() * 10.5, c, 1.5); }
@@ -184,7 +199,7 @@ fn contenido(g: &G, w: f32, h: f32) {
     if b.is_some() { z.push((r(a.x - 10.0, a.y, a.w + 20.0, a.h), Z::Brillo)); }
 
     // música
-    let a = r(12.0, 312.0, w - 24.0, 96.0);
+    let a = r(12.0, 340.0, w - 24.0, 96.0);
     g.redondo(a, 12.0, vid(0x96040E1C), vid(0x78102C48));
     g.borde(a, 12.0, 0x50CBEBFF);
     match medios::musica() {
@@ -204,6 +219,32 @@ fn contenido(g: &G, w: f32, h: f32) {
         g.texto_v(t, a, 12.0, 0xFFFFFFFF, false, Al::Cen);
         z.push((a, q));
     }
+    // la lista de salidas va encima de todo; se abre hacia abajo y, si no cabe, hacia arriba
+    if abierta {
+        const F: f32 = 28.0;
+        let n = sal.len().min(8);
+        let alto = n as f32 * F + F + 13.0;
+        let c = r(dq.x, if dq.y + dq.h + 4.0 + alto <= h - 8.0 { dq.y + dq.h + 4.0 } else { (dq.y - 4.0 - alto).max(8.0) }, dq.w, alto);
+        g.redondo(c, 10.0, 0xFA0C2740, 0xFA061628);
+        g.borde(c, 10.0, 0x90CBEBFF);
+        let mut arriba = vec![];
+        for (i, s) in sal.iter().take(n).enumerate() {
+            let f = r(c.x + 4.0, c.y + 4.0 + i as f32 * F, c.w - 8.0, F);
+            if sobre == Some(Z::Salida(i)) { pildora(g, f, 7.0, true); }
+            if s.en_uso { g.linea(f.x + 9.0, f.y + 14.5, f.x + 13.0, f.y + 18.5, CIAN, 2.0); g.linea(f.x + 13.0, f.y + 18.5, f.x + 20.0, f.y + 9.5, CIAN, 2.0); }
+            g.texto_v(&s.nombre, r(f.x + 28.0, f.y, f.w - 34.0, f.h), 12.0, 0xFFFFFFFF, s.en_uso, Al::Izq);
+            arriba.push((f, Z::Salida(i)));
+        }
+        let f = r(c.x + 4.0, c.y + 9.0 + n as f32 * F, c.w - 8.0, F);
+        g.linea(c.x + 10.0, f.y - 2.5, c.x + c.w - 10.0, f.y - 2.5, 0x48CBEBFF, 1.0);
+        if sobre == Some(Z::MasSonido) { pildora(g, f, 7.0, true); }
+        g.texto_v("Más opciones de sonido", r(f.x + 28.0, f.y, f.w - 34.0, f.h), 12.0, 0xFFC9E6F8, false, Al::Izq);
+        arriba.push((f, Z::MasSonido));
+        // un clic en cualquier otra parte solo cierra la lista
+        arriba.push((r(0.0, 0.0, w, h), Z::Fuera));
+        arriba.extend(z);
+        z = arriba;
+    }
     ZONAS.set(z);
 }
 pub fn nota(g: &G, q: R) {
@@ -215,7 +256,7 @@ pub fn nota(g: &G, q: R) {
     g.linea(x + 10.2 * k, y + 4.0 * k, x + 10.2 * k, y - 10.0 * k, 0xFFFFFFFF, 1.8 * k);
     g.linea(x - 1.8 * k, y - 8.0 * k, x + 10.2 * k, y - 10.0 * k, 0xFFFFFFFF, 3.0 * k);
 }
-fn parlante(g: &G, x: f32, cy: f32, mudo: bool) {
+pub fn parlante(g: &G, x: f32, cy: f32, mudo: bool) {
     g.poligono(&[(x, cy - 2.5), (x + 3.0, cy - 2.5), (x + 7.0, cy - 6.0), (x + 7.0, cy + 6.0), (x + 3.0, cy + 2.5), (x, cy + 2.5)], 0xFFFFFFFF);
     if mudo { equis(g, x + 12.0, cy, 2.8, 0xFFFFB59A, 1.6); } else { g.curva([x + 9.5, cy - 4.0, x + 12.0, cy - 1.5, x + 12.0, cy + 1.5, x + 9.5, cy + 4.0], 0xFFFFFFFF, 1.5); }
 }
@@ -268,8 +309,13 @@ fn lista_copias(g: &G, w: f32, h: f32, z: &mut Vec<(R, Z)>) {
 
 fn accion(q: Z) {
     match q {
-        Z::Rapidos => PORTA.set(false),
-        Z::Portapapeles => PORTA.set(true),
+        Z::Rapidos => { PORTA.set(false); SALIDAS.set(false); }
+        Z::Portapapeles => { PORTA.set(true); SALIDAS.set(false); }
+        Z::Salidas => SALIDAS.set(!SALIDAS.get()),
+        Z::Fuera => SALIDAS.set(false),
+        // el volumen que se muestra pasa a ser el de la salida elegida
+        Z::Salida(i) => { crate::ajustes::poner_salida(i); SALIDAS.set(false); VOL.set(medios::volumen()); }
+        Z::MasSonido => { cerrar(); crate::config::abrir_config(crate::config::SONIDO) }
         Z::Ajustes => { cerrar(); crate::config::abrir_config(0) }
         Z::Wifi | Z::Bluetooth | Z::Luz | Z::Captura => {
             cerrar();
@@ -315,4 +361,18 @@ unsafe extern "system" fn wp(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
         _ => return DefWindowProcW(h, m, w, l),
     }
     LRESULT(0)
+}
+
+/// Solo para pruebas: el panel sin la barra, al fondo y sin tomar el teclado.
+#[cfg(feature = "volcar")]
+pub fn probar() {
+    unsafe {
+        let _ = crear();
+        let h = H.get();
+        VOL.set(medios::volumen());
+        medios::poner_brillo(None);
+        let s = escala();
+        let _ = SetWindowPos(h, Some(HWND_BOTTOM), 200, 200, (AN * s) as i32, (AL * s) as i32, SWP_SHOWWINDOW | SWP_NOACTIVATE);
+        SetTimer(Some(h), 1, 500, None);
+    }
 }

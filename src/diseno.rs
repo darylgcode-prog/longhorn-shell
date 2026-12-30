@@ -50,7 +50,7 @@ pub fn piel_de(h: HWND) -> tema::Piel {
     let n = unsafe { GetClassNameW(h, &mut c) } as usize;
     match String::from_utf16_lossy(&c[..n]).as_str() {
         // fotos, videos, efectos y lo que va sobre el fondo de pantalla siguen oscuros
-        "LonghornBarra" | "LonghornVisor" | "LonghornCine" | "LonghornPantalla" | "LonghornControles" | "LonghornCascada" | "LonghornEscritorio" | "LonghornAdorno" | "LonghornArranque" => tema::Piel::Vidrio,
+        "LonghornBarra" | "LonghornBarraDos" | "LonghornApagar" | "LonghornVisor" | "LonghornCine" | "LonghornPantalla" | "LonghornControles" | "LonghornCascada" | "LonghornEscritorio" | "LonghornAdorno" | "LonghornArranque" => tema::Piel::Vidrio,
         _ => tema::Piel::Clara,
     }
 }
@@ -128,7 +128,8 @@ pub fn icono_menu(g: &G, i: usize, x: f32, y: f32) {
         6 => { for k in 0..8 { let a = k as f32 * 0.785; g.linea(x + 10.0 + a.cos() * 6.0, y + 10.0 + a.sin() * 6.0, x + 10.0 + a.cos() * 8.4, y + 10.0 + a.sin() * 8.4, 0xFF7286A0, 3.4); } g.elipse(r(x + 3.0, y + 3.0, 14.0, 14.0), 0xFFB9C8DA, 0xFF64788F); g.elipse(r(x + 6.5, y + 6.5, 7.0, 7.0), 0xFF7CCBFF, 0xFF1D55CC); }
         7 => { g.redondo(r(x + 1.0, y + 2.0, 18.0, 16.0), 3.0, 0xFFF4F8FE, 0xFFC4D6EE); g.borde(r(x + 1.0, y + 2.0, 18.0, 16.0), 3.0, 0xFF6C94CC); for (k, (d, c)) in [(9.0, 0xFF3FA535), (4.0, 0xFFF0A02A), (7.0, 0xFF2C7CE8u32)].into_iter().enumerate() { let yy = y + 6.0 + k as f32 * 4.0; g.linea(x + 4.0, yy, x + 16.0, yy, 0xFF9DB4D4, 1.3); g.elipse(r(x + 2.5 + d, yy - 1.9, 3.8, 3.8), c, c); } }
         8 => { g.redondo(r(x, y + 2.0, 20.0, 16.0), 2.5, 0xFF2C3A4E, 0xFF0B121C); g.borde(r(x, y + 2.0, 20.0, 16.0), 2.5, 0xFF8FA6C4); g.linea(x + 4.0, y + 7.0, x + 7.0, y + 10.0, 0xFFFFFFFF, 1.5); g.linea(x + 7.0, y + 10.0, x + 4.0, y + 13.0, 0xFFFFFFFF, 1.5); g.linea(x + 9.0, y + 13.5, x + 14.0, y + 13.5, 0xFFFFFFFF, 1.5); }
-        9 => { g.redondo(r(x + 1.0, y + 3.0, 18.0, 14.0), 2.5, 0xFFFFFFFF, 0xFFDCE8FA); g.redondo(r(x + 1.0, y + 3.0, 18.0, 5.0), 2.0, 0xFF4A9BF8, 0xFF1D55CC); g.poligono(&[(x + 7.5, y + 9.5), (x + 7.5, y + 15.5), (x + 13.0, y + 12.5)], 0xFF3FA535); }
+        9 => crate::buscador::icono(g, x - 1.0, y - 1.0),
+        10 => { g.redondo(r(x + 1.0, y + 3.0, 18.0, 14.0), 2.5, 0xFFFFFFFF, 0xFFDCE8FA); g.redondo(r(x + 1.0, y + 3.0, 18.0, 5.0), 2.0, 0xFF4A9BF8, 0xFF1D55CC); g.poligono(&[(x + 7.5, y + 9.5), (x + 7.5, y + 15.5), (x + 13.0, y + 12.5)], 0xFF3FA535); }
         _ => { g.elipse(r(x + 1.0, y + 1.0, 18.0, 18.0), 0xFFF7906E, 0xFFC83414); g.linea(x + 6.0, y + 10.0, x + 14.0, y + 10.0, 0xFFFFFFFF, 2.0); g.linea(x + 11.0, y + 7.0, x + 14.0, y + 10.0, 0xFFFFFFFF, 2.0); g.linea(x + 11.0, y + 13.0, x + 14.0, y + 10.0, 0xFFFFFFFF, 2.0); }
     }
 }

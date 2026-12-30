@@ -96,6 +96,7 @@ static OPACIDAD: AtomicU8 = AtomicU8::new(0);
 static BORDE: AtomicU8 = AtomicU8::new(9);
 static ESQUINAS: AtomicU8 = AtomicU8::new(9);
 static WIN_I: AtomicU8 = AtomicU8::new(9);
+static WIN_R: AtomicU8 = AtomicU8::new(9);
 fn cargar() {
     if OPACIDAD.load(Relaxed) != 0 { return; }
     let v: Value = leer("windows11.json").and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
@@ -103,10 +104,11 @@ fn cargar() {
     BORDE.store(n("borde", 0, 1, 0), Relaxed);
     ESQUINAS.store(n("esquinas", 0, 2, 0), Relaxed);
     WIN_I.store(n("win_i", 0, 1, 0), Relaxed);
+    WIN_R.store(n("win_r", 0, 1, 1), Relaxed);
     OPACIDAD.store(n("opacidad", 50, 100, 100), Relaxed);
 }
 fn anotar() {
-    guardar("windows11.json", &json!({ "opacidad": OPACIDAD.load(Relaxed), "borde": BORDE.load(Relaxed), "esquinas": ESQUINAS.load(Relaxed), "win_i": WIN_I.load(Relaxed) }).to_string());
+    guardar("windows11.json", &json!({ "opacidad": OPACIDAD.load(Relaxed), "borde": BORDE.load(Relaxed), "esquinas": ESQUINAS.load(Relaxed), "win_i": WIN_I.load(Relaxed), "win_r": WIN_R.load(Relaxed) }).to_string());
     for h in ventanas() { vestir(h); }
 }
 /// De 0 (sólida) a 1 (la mitad): más que eso no se podría leer.
@@ -119,6 +121,9 @@ pub fn poner_esquinas(n: usize) { cargar(); ESQUINAS.store(n.min(2) as u8, Relax
 /// ¿Win+I abre la Configuración de Longhorn?
 pub fn win_i() -> bool { cargar(); WIN_I.load(Relaxed) == 1 }
 pub fn poner_win_i(si: bool) { cargar(); WIN_I.store(si as u8, Relaxed); anotar(); }
+/// ¿Win+R y «Ejecutar…» abren el cuadro de Longhorn? Viene encendido.
+pub fn win_r() -> bool { cargar(); WIN_R.load(Relaxed) == 1 }
+pub fn poner_win_r(si: bool) { cargar(); WIN_R.store(si as u8, Relaxed); anotar(); }
 
 /// La ventana es un marco genérico; quien manda es el proceso de lo que lleva adentro.
 /// `None`: el marco ya está pero su contenido todavía no llegó, así que aún no se sabe.

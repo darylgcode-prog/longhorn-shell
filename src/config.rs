@@ -1,5 +1,5 @@
 //! Configuración propia: lo de Longhorn se cambia aquí mismo y lo de Windows abre su página oficial.
-use crate::{alma, anime, barra, campo::Campo, charla, diseno, efectos::{self, K}, escritorio, explorador::vista::{boton_nav, borde_max, equis, pildora, punto}, fondos, gfx::*, inicio, lateral, medios, partes::{self, Parte, TODO}, renueva, sistema::*, tema, windows11};
+use crate::{ajustes, alma, anime, barra, campo::Campo, charla, cuidado, diseno, efectos::{self, K}, escritorio, explorador::vista::{boton_nav, borde_max, equis, pildora, punto}, fondos, gfx::*, imagenes, inicio, lateral, medios, partes::{self, Parte, TODO}, renueva, sistema::*, tema, windows11};
 use std::cell::{Cell, RefCell};
 use windows::core::*;
 use windows::Win32::Foundation::*;
@@ -20,6 +20,19 @@ const LAT: f32 = 218.0;
 const ANCHO: f32 = 900.0;
 pub const ESTILOS: usize = 3;
 const PAGINAS: [(&str, u8); 14] = [("Inicio", 0), ("Sistema", 1), ("Red y Bluetooth", 2), ("Estilos", 3), ("Escritorio y barra", 13), ("Movimiento y sonidos", 11), ("Tsuno", 4), ("Aspecto de Windows", 21), ("Aplicaciones", 5), ("Cuentas", 6), ("Hora e idioma", 7), ("Accesibilidad", 8), ("Privacidad y seguridad", 9), ("Actualizaciones", 10)];
+/// Páginas que cuelgan de otra: (nombre, icono, de cuál). Se numeran a continuación de las principales.
+const SUB: [(&str, u8, usize); 8] = [("Sonido", 11, 1), ("Pantalla", 12, 1), ("Wi-Fi", 2, 2), ("Aplicaciones instaladas", 5, 8), ("Cuidado del equipo", 9, 1), ("Limpieza", 16, 1), ("Programas al encender", 15, 1), ("Energía", 15, 1)];
+pub const SONIDO: usize = PAGINAS.len();
+pub const PANTALLA: usize = SONIDO + 1;
+pub const WIFI: usize = SONIDO + 2;
+pub const PROGRAMAS: usize = SONIDO + 3;
+pub const CUIDADO: usize = SONIDO + 4;
+const LIMPIEZA: usize = SONIDO + 5;
+const ARRANQUE: usize = SONIDO + 6;
+const ENERGIA: usize = SONIDO + 7;
+/// (nombre, icono, página principal a la que pertenece)
+fn pag(p: usize) -> (&'static str, u8, usize) { match p.checked_sub(PAGINAS.len()) { Some(k) => SUB[k.min(SUB.len() - 1)], None => (PAGINAS[p].0, PAGINAS[p].1, p) } }
+static CUALES: [&str; 4] = ["Pantalla 1", "Pantalla 2", "Pantalla 3", "Pantalla 4"];
 
 /// Lo que se ajusta con un deslizador en el editor de estilos.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -41,6 +54,17 @@ enum A {
     Acento,
     /// un estilo guardado
     Estilo(usize),
+    /// como `Hace`, para una fila de una lista: recibe su número
+    HaceN(fn(usize), usize),
+    /// una de varias que se excluyen: la que está puesta lleva una marca
+    Marca(fn(usize) -> bool, fn(usize), usize),
+    DeslizaN(fn(usize) -> Option<f32>, fn(usize, f32), usize),
+    /// un botón a la derecha, con el texto que toque en cada momento
+    Boton(fn(usize) -> &'static str, fn(usize), usize),
+    /// como `Alterna`, para una fila de una lista: el segundo la da vuelta
+    AlternaN(fn(usize) -> bool, fn(usize), usize),
+    /// solo informa: una barra con cuánto va de 0 a 1, en rojo si hay que fijarse
+    Nivel(f32, bool),
     Nada,
 }
 impl A { fn alto(self) -> f32 { match self { A::Maqueta => 236.0, A::Partes => 82.0, _ => 54.0 } } }
@@ -115,9 +139,10 @@ fn pagina(p: usize) -> Vec<C> {
             seccion("Lo más usado"),
             c("Diseño", "Longhorn o Colina, el XP moderno", 3, Elige(diseno::general, |n| { partes::anotar(); diseno::elegir(n) }, &["Longhorn", "Colina"])),
             c("Volumen", "Del parlante o los audífonos en uso", 11, Desliza(vol, medios::poner_volumen)),
-            ms("Wi-Fi", "Redes y contraseña", 2, "ms-settings:network-wifi"),
-            ms("Pantalla", "Tamaño, brillo y monitores", 12, "ms-settings:display"),
-            ms("Aplicaciones instaladas", "Ver y desinstalar programas", 5, "ms-settings:appsfeatures"),
+            c("Wi-Fi", "Redes a la vista y conexión", 2, HaceN(ir, WIFI)),
+            c("Pantalla", "Resolución, brillo y varias pantallas", 12, HaceN(ir, PANTALLA)),
+            c("Aplicaciones instaladas", "Ver y desinstalar programas", 5, HaceN(ir, PROGRAMAS)),
+            c("Cuidado del equipo", "Espacio, limpieza, programas al encender y energía", 9, HaceN(ir, CUIDADO)),
             c("Editor de estilos", "Diseño, colores, transparencia y letra de cada parte", 3, Hace(|| ir(ESTILOS))),
             c("Fondo de pantalla", "Los tuyos o de internet", 13, Hace(fondos::abrir_ventana)),
         ],
@@ -125,10 +150,11 @@ fn pagina(p: usize) -> Vec<C> {
             seccion("Sonido y pantalla"),
             c("Volumen", "Del parlante o los audífonos en uso", 11, Desliza(vol, medios::poner_volumen)),
             c("Brillo", "En portátiles y algunos monitores", 12, Desliza(medios::brillo, |x| medios::poner_brillo(Some(x)))),
-            ms("Pantalla", "Tamaño, resolución y varios monitores", 12, "ms-settings:display"),
-            ms("Sonido", "Salidas, micrófono y volumen por programa", 11, "ms-settings:sound"),
+            c("Pantalla", "Resolución, frecuencia y varias pantallas", 12, HaceN(ir, PANTALLA)),
+            c("Sonido", "Salidas, micrófono y volumen por programa", 11, HaceN(ir, SONIDO)),
             ms("Notificaciones", "Qué programas avisan", 14, "ms-settings:notifications"),
             seccion("Equipo"),
+            c("Cuidado del equipo", "Espacio, limpieza, programas al encender y energía", 9, HaceN(ir, CUIDADO)),
             ms("Energía y batería", "Suspensión y ahorro", 15, "ms-settings:powersleep"),
             ms("Almacenamiento", "Qué ocupa espacio y limpieza de Windows", 16, "ms-settings:storagesense"),
             c("Administrador de tareas", "Qué está usando el equipo", 1, Abre("taskmgr.exe")),
@@ -137,7 +163,7 @@ fn pagina(p: usize) -> Vec<C> {
         ],
         2 => vec![
             seccion("Conexiones"),
-            ms("Wi-Fi", "Redes y contraseña", 2, "ms-settings:network-wifi"),
+            c("Wi-Fi", "Redes a la vista y conexión", 2, HaceN(ir, WIFI)),
             ms("Bluetooth y dispositivos", "Audífonos, mouse, celular", 18, "ms-settings:bluetooth"),
             ms("Cable de red", "Ethernet", 2, "ms-settings:network-ethernet"),
             ms("Zona con cobertura", "Compartir internet con otros", 2, "ms-settings:network-mobilehotspot"),
@@ -188,6 +214,7 @@ fn pagina(p: usize) -> Vec<C> {
             seccion("Integración con Windows"),
             c("Abrir las carpetas con Longhorn", "En vez del Explorador de Windows", 16, Alterna(quiere_carpetas, |s| { guardar("carpetas.txt", if s { "1" } else { "0" }); carpetas(s) })),
             c("Win+I abre esta Configuración", "La de Windows queda en «Abrir la de Windows»", 20, Alterna(windows11::win_i, windows11::poner_win_i)),
+            c("Win+R abre el Ejecutar de Longhorn", "También «Ejecutar…» del menú Inicio. Apagado, vuelve el de Windows", 20, Alterna(windows11::win_r, windows11::poner_win_r)),
             c("Iniciar con Windows", "Longhorn parte solo al encender", 15, Alterna(inicio_auto, elegir_inicio)),
         ],
         5 => vec![
@@ -213,9 +240,27 @@ fn pagina(p: usize) -> Vec<C> {
                 c("Color de énfasis", "Botones, interruptores y selección", 3, Acento),
                 c("Usar el color de Longhorn", "Lleva tu tono actual al énfasis de Windows", 3, Hace(acento_nuestro)),
                 c("Efectos de transparencia", "Vidrio en los menús y ventanas de Windows", 23, Alterna(windows11::translucido, windows11::poner_translucido)),
-                c("Pintar los títulos de los programas", "Donde el programa lo permite", 21, Alterna(quiere_titulos, poner_titulos)),
             ];
             if windows11::hay_respaldo() { v.push(c("Volver a los colores que tenía Windows", "Como estaban antes de cambiarlos aquí", 10, Hace(windows11::devolver))); }
+            v.extend([
+                seccion("Ventanas de los programas"),
+                c("Pintar los títulos de los programas", "Donde el programa lo permite", 21, Alterna(quiere_titulos, poner_titulos)),
+                c("Esquinas de las ventanas", "Rectas como en XP, o como las trae Windows", 24, Elige(esquinas_ajenas, poner_esquinas_ajenas, &["De Windows", "Rectas", "Pequeñas", "Redondas"])),
+                seccion("En lugar de las piezas de Windows 11"),
+                c("Barra en las otras pantallas", "La de Longhorn en vez de la de Windows", 21, Alterna(crate::barra2::activo, crate::barra2::poner)),
+                c("Indicador de volumen", "El que sale al usar las teclas de volumen", 11, Alterna(crate::osd::activo, crate::osd::poner)),
+                c("Cambiar de ventana con Alt+Tab", "Un cuadro con los iconos, como en XP", 21, Alterna(crate::cambio::activo, crate::cambio::poner)),
+                c("Avisos de los programas", "Como globos de Longhorn en la esquina", 14, Alterna(crate::globos::activo, crate::globos::poner)),
+                seccion("Vestir a Windows"),
+                c("Cursores de Longhorn", "Flecha, mano y espera propias, en todos los programas", 20, Alterna(crate::cursores::activo, crate::cursores::poner)),
+                c("Sonidos de Longhorn", "Avisos, errores y dispositivos suenan a vidrio y agua", 11, Alterna(crate::sonidos::en_windows, crate::sonidos::poner_en_windows)),
+                c("Pantalla de bloqueo", "La imagen de Longhorn al bloquear el equipo", 9, Alterna(crate::bloqueo::activo, crate::bloqueo::poner)),
+                c("Protector de pantalla", "La aurora en movimiento, con la hora", 13, Alterna(crate::protector::activo, crate::protector::poner)),
+            ]);
+            if crate::protector::activo() {
+                v.push(c("Empieza tras", "Minutos sin tocar el equipo", 7, Elige(crate::protector::espera, crate::protector::poner_espera, &["5", "10", "20", "30"])));
+                v.push(c("Ver el protector ahora", "Se cierra al mover el mouse", 13, Hace(crate::protector::probar)));
+            }
             v
         }
         6 => vec![
@@ -229,9 +274,9 @@ fn pagina(p: usize) -> Vec<C> {
         ],
         8 => vec![
             seccion("Programas"),
-            ms("Aplicaciones instaladas", "Ver y desinstalar", 5, "ms-settings:appsfeatures"),
+            c("Aplicaciones instaladas", "Ver y desinstalar", 5, HaceN(ir, PROGRAMAS)),
             ms("Programas predeterminados", "Con qué se abre cada archivo", 5, "ms-settings:defaultapps"),
-            ms("Inicio automático", "Qué programas parten con Windows", 15, "ms-settings:startupapps"),
+            c("Programas al encender", "Qué programas parten con Windows", 15, HaceN(ir, ARRANQUE)),
             ms("Características opcionales", "Partes de Windows que se agregan o quitan", 5, "ms-settings:optionalfeatures"),
         ],
         9 => vec![
@@ -259,6 +304,7 @@ fn pagina(p: usize) -> Vec<C> {
         12 => vec![
             seccion("Seguridad"),
             ms("Seguridad de Windows", "Antivirus y firewall", 9, "ms-settings:windowsdefender"),
+            c("Si el antivirus bloquea a Longhorn", "Cómo agregar su carpeta a las exclusiones de Windows Defender", 9, Hace(crate::instalar::indicaciones)),
             ms("Buscar mi dispositivo", "Por si se pierde", 9, "ms-settings:findmydevice"),
             seccion("Permisos"),
             ms("Ubicación", "Qué programas la usan", 9, "ms-settings:privacy-location"),
@@ -266,6 +312,120 @@ fn pagina(p: usize) -> Vec<C> {
             ms("Micrófono", "Qué programas lo usan", 11, "ms-settings:privacy-microphone"),
             ms("Diagnóstico", "Datos que se envían a Microsoft", 9, "ms-settings:privacy-feedback"),
         ],
+        SONIDO => {
+            let mut v = vec![seccion("Salida"), c("Volumen", "Del parlante o los audífonos en uso", 11, Desliza(vol, medios::poner_volumen))];
+            v.extend(ajustes::salidas().into_iter().enumerate().map(|(n, a)| C { t: a.nombre, d: if a.en_uso { "Por aquí suena ahora" } else { "Clic para que suene por aquí" }.into(), i: 11, a: Marca(ajustes::es_salida, ajustes::poner_salida, n) }));
+            v.extend([seccion("Micrófono"), c("Volumen del micrófono", "Qué tan fuerte te escuchan", 11, Desliza(ajustes::mic, ajustes::poner_mic))]);
+            v.extend(ajustes::entradas().into_iter().enumerate().map(|(n, a)| C { t: a.nombre, d: if a.en_uso { "El que se usa ahora" } else { "Clic para usar este" }.into(), i: 11, a: Marca(ajustes::es_entrada, ajustes::poner_entrada, n) }));
+            let s = ajustes::sesiones();
+            if !s.is_empty() { v.push(seccion("Volumen de cada programa")); }
+            v.extend(s.into_iter().enumerate().map(|(n, t)| C { t, d: String::new(), i: 91, a: DeslizaN(ajustes::vol_sesion, ajustes::poner_vol_sesion, n) }));
+            v.extend([seccion("Más"), ms("Más opciones de sonido", "Formatos, mejoras y aparatos desactivados, en la página de Windows", 11, "ms-settings:sound")]);
+            v
+        }
+        PANTALLA => {
+            let ps = ajustes::pantallas();
+            let mut v = vec![];
+            // un cambio a prueba se confirma arriba de todo; si nadie responde, vuelve solo
+            if let Some(s) = ajustes::en_prueba() {
+                v.push(seccion("¿Se ve bien?"));
+                v.push(C { t: "Conservar este cambio".into(), d: format!("Si no respondes, vuelve a como estaba en {s} s"), i: 12, a: Boton(|_| "Conservar", |_| ajustes::conservar(), 0) });
+                v.push(c("Volver a como estaba", "Ahora mismo", 12, Boton(|_| "Volver", |_| ajustes::volver(), 0)));
+            }
+            v.push(seccion("Pantalla"));
+            if ps.len() > 1 { v.push(c("Cuál", "La principal va primero", 12, Elige(ajustes::elegida, ajustes::elegir, &CUALES[..ps.len().min(4)]))); }
+            v.push(c("Brillo", "En portátiles y algunos monitores", 12, Desliza(medios::brillo, |x| medios::poner_brillo(Some(x)))));
+            if let Some(q) = ps.get(ajustes::elegida()) {
+                v.push(seccion("Resolución"));
+                v.extend(q.modos.iter().enumerate().map(|(n, (w, a))| C { t: format!("{w} × {a}"), d: if n == 0 { "La mayor que admite esta pantalla".into() } else { String::new() }, i: 12, a: Marca(ajustes::es_res, ajustes::poner_res, n) }));
+                if q.frecuencias.len() > 1 {
+                    v.push(seccion("Frecuencia"));
+                    v.extend(q.frecuencias.iter().enumerate().map(|(n, hz)| C { t: format!("{hz} Hz"), d: if n == 0 { "La más fluida".into() } else { String::new() }, i: 12, a: Marca(ajustes::es_hz, ajustes::poner_hz, n) }));
+                }
+            }
+            v.extend([seccion("Más"), c("Varias pantallas", "Duplicar, extender o usar solo una", 12, Abre("DisplaySwitch.exe")), ms("Tamaño del texto, orientación y luz nocturna", "En la página de Windows", 12, "ms-settings:display")]);
+            v
+        }
+        WIFI => {
+            let (estado, redes) = ajustes::wifi();
+            let senal = |x: u32| match x { 75.. => "señal excelente", 50.. => "señal buena", 25.. => "señal regular", _ => "señal débil" };
+            let mut v = vec![seccion("Redes a la vista")];
+            match estado {
+                ajustes::Wifi::SinAdaptador => v.push(c("Este equipo no tiene Wi-Fi", "O su adaptador está desactivado", 2, Nada)),
+                ajustes::Wifi::SinPermiso => v.push(ms("Windows no deja ver las redes", "Falta permitir la ubicación a las aplicaciones de escritorio. Clic para abrir ese ajuste", 2, "ms-settings:privacy-location")),
+                ajustes::Wifi::Apagado => v.push(ms("El Wi-Fi está apagado", "Clic para encenderlo en el panel de Windows", 2, "ms-availablenetworks:")),
+                ajustes::Wifi::Lista if redes.is_empty() => v.push(c("No hay redes a la vista", "Se vuelve a buscar sola cada tanto", 2, Nada)),
+                ajustes::Wifi::Lista => v.extend(redes.into_iter().enumerate().map(|(n, r)| C { d: format!("{}  ·  {}", if r.conectada { "Conectada" } else if r.guardada { "Guardada" } else if r.segura { "Con clave" } else { "Abierta" }, senal(r.senal)), t: r.nombre, i: 2, a: Boton(ajustes::boton_red, ajustes::conectar, n) })),
+            }
+            v.extend([seccion("Más"), ms("Opciones de Wi-Fi de Windows", "Redes guardadas, uso de datos y propiedades", 2, "ms-settings:network-wifi")]);
+            v
+        }
+        PROGRAMAS => {
+            let ps = ajustes::programas();
+            let mut v = vec![seccion(&format!("{} programas instalados", ps.len()))];
+            v.extend(ps.into_iter().enumerate().map(|(n, q)| C { t: q.nombre, d: q.detalle, i: 90, a: Boton(ajustes::boton_programa, ajustes::desinstalar, n) }));
+            v.extend([seccion("Más"), ms("Aplicaciones de la Tienda y de Windows", "Se quitan desde la página de Windows", 5, "ms-settings:appsfeatures")]);
+            v
+        }
+        CUIDADO => {
+            let tam = crate::explorador::tam;
+            let mut v = vec![seccion("Cómo está el equipo")];
+            v.extend(cuidado::discos().into_iter().map(|d| { let uso = 1.0 - d.libre as f32 / d.total as f32; C { t: format!("Disco {}", d.letra), d: format!("Quedan {} libres de {}", tam(d.libre), tam(d.total)), i: 16, a: Nivel(uso, uso > 0.9) } }));
+            let (uso, total) = cuidado::memoria();
+            v.push(C { t: "Memoria".into(), d: format!("En uso {} de {}", tam(uso), tam(total)), i: 1, a: Nivel(uso as f32 / total.max(1) as f32, false) });
+            if let Some((x, enchufado)) = cuidado::bateria() { v.push(C { t: "Batería".into(), d: if enchufado { "Enchufado a la corriente" } else { "Usando la batería" }.into(), i: 15, a: Nivel(x, !enchufado && x < 0.2) }); }
+            v.extend([
+                seccion("Mantenimiento"),
+                C { t: "Limpieza".into(), d: cuidado::resumen_limpieza(), i: 16, a: HaceN(ir, LIMPIEZA) },
+                C { t: "Programas al encender".into(), d: cuidado::resumen_arranque(), i: 15, a: HaceN(ir, ARRANQUE) },
+                C { t: "Energía".into(), d: cuidado::resumen_energia(), i: 15, a: HaceN(ir, ENERGIA) },
+                c("Desinstalar programas", "Ver lo instalado y quitar lo que no uses", 5, HaceN(ir, PROGRAMAS)),
+                seccion("Más"),
+                c("Administrador de tareas", "Qué está usando el equipo", 1, Abre("taskmgr.exe")),
+                ms("Almacenamiento", "Qué ocupa espacio y limpieza de Windows", 16, "ms-settings:storagesense"),
+            ]);
+            v
+        }
+        LIMPIEZA => {
+            let tam = crate::explorador::tam;
+            let (cl, ultimo) = cuidado::limpieza();
+            let mut v = vec![seccion("Qué se borra")];
+            v.extend(cl.iter().enumerate().map(|(n, x)| { let (nombre, que) = cuidado::CLASES[n]; C { t: if x.listo { format!("{nombre}: {}", tam(x.bytes)) } else { nombre.into() }, d: if x.listo { format!("{} {que}", cuidado::cuenta(x.cuantos, "elemento", "elementos")) } else { "Midiendo…".into() }, i: 16, a: AlternaN(cuidado::marcada, cuidado::marcar, n) } }));
+            v.extend([
+                seccion("Antes de borrar"),
+                c("Ver la lista completa", "Abre en el Bloc de notas todo lo que se borraría, archivo por archivo", 16, Boton(|_| "Ver", cuidado::ver_lista, 0)),
+                C { t: cuidado::titulo_borrar(), d: cuidado::detalle_borrar(), i: 16, a: Boton(cuidado::boton_limpiar, cuidado::limpiar, 0) },
+            ]);
+            if let Some(u) = ultimo { v.push(C { t: "Última limpieza".into(), d: u, i: 16, a: Nada }); }
+            v.extend([seccion("Más"), c("Liberador de espacio de Windows", "Para los archivos del sistema, que piden permiso de administrador", 16, Abre("cleanmgr.exe")), ms("Sensor de almacenamiento", "La limpieza automática de Windows", 16, "ms-settings:storagepolicies")]);
+            v
+        }
+        ARRANQUE => {
+            let ps = cuidado::arranque();
+            let mut v = vec![seccion("Parten al encender el equipo")];
+            if ps.is_empty() { v.push(c("Ningún programa parte desde aquí", "Las aplicaciones de la Tienda se ven más abajo", 15, Nada)); }
+            v.extend(ps.into_iter().enumerate().map(|(n, q)| C { t: q.nombre, d: q.detalle, i: 92, a: if q.mio { AlternaN(cuidado::arranca, cuidado::alternar, n) } else { Boton(|_| "Cambiar…", cuidado::en_tareas, n) } }));
+            v.extend([
+                seccion("Más"),
+                c("Iniciar Longhorn con Windows", "Longhorn parte solo al encender", 15, Alterna(inicio_auto, elegir_inicio)),
+                ms("Aplicaciones de la Tienda", "Las que parten solas se manejan en la página de Windows", 15, "ms-settings:startupapps"),
+                c("Administrador de tareas", "Ahí se cambia lo que vale para todos los usuarios", 1, Abre("taskmgr.exe")),
+            ]);
+            v
+        }
+        ENERGIA => {
+            let mut v = vec![];
+            if let Some((x, enchufado)) = cuidado::bateria() { v.extend([seccion("Batería"), C { t: format!("Batería al {:.0}%", x * 100.0), d: if enchufado { "Enchufado a la corriente" } else { "Usando la batería" }.into(), i: 15, a: Nivel(x, !enchufado && x < 0.2) }]); }
+            if cuidado::modo().is_some() {
+                v.push(seccion("Modo de energía"));
+                v.extend(cuidado::MODOS.iter().enumerate().map(|(n, (t, d))| c(t, d, 15, Marca(cuidado::es_modo, cuidado::poner_modo, n))));
+            }
+            let ps = cuidado::planes();
+            if !ps.is_empty() { v.push(seccion("Plan de energía")); }
+            v.extend(ps.into_iter().enumerate().map(|(n, q)| C { t: q.nombre, d: q.detalle.into(), i: 15, a: Marca(cuidado::es_plan, cuidado::poner_plan, n) }));
+            v.extend([seccion("Más"), ms("Pantalla y suspensión", "Cuándo se apaga la pantalla y se duerme el equipo", 15, "ms-settings:powersleep"), c("Opciones de energía clásicas", "Crear planes y cambiar sus detalles", 15, Abre("powercfg.cpl"))]);
+            v
+        }
         _ => vec![
             seccion("Longhorn"),
             C { t: format!("Longhorn {}", env!("CARGO_PKG_VERSION")), d: match renueva::hay() { Some(v) => format!("Hay una nueva: la {}. Clic para instalarla", v.numero), None => "Buscar una versión nueva".into() }, i: 10, a: Hace(|| if renueva::hay().is_some() { renueva::actualizar() } else { renueva::buscar_ahora() }) },
@@ -285,10 +445,12 @@ fn contenido(e: &E) -> Vec<C> {
     let q = inicio::llano(q.trim());
     if q.is_empty() { return pagina(e.p.get()); }
     let mut o: Vec<C> = vec![];
-    for (p, (n, _)) in PAGINAS.iter().enumerate().skip(1) {
+    for p in 1..PAGINAS.len() + SUB.len() {
+        let n = pag(p).0;
         for x in pagina(p) {
             if x.i >= 98 || o.iter().any(|y| y.t == x.t) { continue; }
-            let t = inicio::llano(&format!("{} {} {n}", x.t, x.d));
+            // («1920 × 1080» también se encuentra escribiendo «1920 x 1080» o «1920x1080»)
+            let t = inicio::llano(&format!("{} {} {} {n}", x.t.replace('×', "x"), x.t.replace(" × ", "x"), x.d));
             if q.split_whitespace().all(|w| t.contains(w)) { o.push(x); }
         }
     }
@@ -320,7 +482,7 @@ fn datos() -> Vec<(String, String)> {
 pub fn abrir_config(p: usize) {
     ES.with(|e| unsafe {
         let mut h = e.h.get();
-        e.p.set(p.min(PAGINAS.len() - 1));
+        e.p.set(p.min(PAGINAS.len() + SUB.len() - 1));
         e.desp.set(0.0);
         e.q.borrow_mut().poner("");
         *e.equipo.borrow_mut() = datos();
@@ -335,13 +497,17 @@ pub fn abrir_config(p: usize) {
             let (w, t) = (((W * s) as i32).min(a.right - a.left - 16), ((H * s) as i32).min(a.bottom - a.top - 16));
             let Ok(n) = CreateWindowExW(WS_EX_APPWINDOW, w!("LonghornConfig"), w!("Configuración"), WS_POPUP | WS_THICKFRAME | WS_CAPTION | WS_MINIMIZEBOX | WS_MAXIMIZEBOX, a.left + (a.right - a.left - w) / 2, a.top + (a.bottom - a.top - t) / 2, w, t, None, None, None, None) else { return };
             vidrio_ventana(n);
-            let _ = SetWindowPos(n, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+            let _ = SetWindowPos(n, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
             if let Ok(i) = LoadIconW(Some(windows::Win32::System::LibraryLoader::GetModuleHandleW(None).unwrap_or_default().into()), PCWSTR(1 as _)) { SendMessageW(n, WM_SETICON, Some(WPARAM(1)), Some(LPARAM(i.0 as isize))); }
             e.h.set(n);
             h = n;
         }
-        let _ = ShowWindow(h, if IsIconic(h).as_bool() { SW_RESTORE } else { SW_SHOW });
-        if !SetForegroundWindow(h).as_bool() || GetForegroundWindow() != h { teclas(&[VIRTUAL_KEY(0xE8)]); let _ = SetForegroundWindow(h); }
+        // en las pruebas se abre al fondo, sin quitarle el teclado a nadie
+        if crate::marco::quieta() { let _ = SetWindowPos(h, Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE); }
+        else {
+            let _ = ShowWindow(h, if IsIconic(h).as_bool() { SW_RESTORE } else { SW_SHOW });
+            if !SetForegroundWindow(h).as_bool() || GetForegroundWindow() != h { teclas(&[VIRTUAL_KEY(0xE8)]); let _ = SetForegroundWindow(h); }
+        }
         SetTimer(Some(h), 1, 1000, None);
         rep();
     });
@@ -354,14 +520,21 @@ fn hacer(i: usize) {
         A::Hace(f) => f(),
         A::Alterna(f, g) => g(!f()),
         A::Efecto(k) => efectos::poner(k, !efectos::on(k)),
+        A::HaceN(f, n) | A::Marca(_, f, n) | A::AlternaN(_, f, n) => f(n),
         _ => {}
+    }
+    // un cambio de pantalla a prueba se confirma arriba de la página
+    // (si se llegó por la búsqueda, se va a la página de Pantalla, que es donde se confirma)
+    if matches!(x.a, A::Marca(..)) && ajustes::en_prueba().is_some() {
+        if ES.with(|e| e.p.get() != PANTALLA || !e.q.borrow().vacio()) { return ir(PANTALLA); }
+        ES.with(|e| e.desp.set(0.0));
     }
     rep();
 }
 fn accion(i: usize) -> Option<A> { ES.with(|e| e.v.borrow().get(i).map(|c| c.a)) }
 fn deslizar(i: usize, a: R, x: f32) {
     let x = ((x - a.x) / a.w).clamp(0.0, 1.0);
-    match accion(i) { Some(A::Desliza(_, g)) => g(x), Some(A::Rango(q)) => poner_rango(q, x), _ => return }
+    match accion(i) { Some(A::Desliza(_, g)) => g(x), Some(A::DeslizaN(_, g, n)) => g(n, x), Some(A::Rango(q)) => poner_rango(q, x), _ => return }
     rep();
 }
 fn opcion(i: usize, k: usize) {
@@ -372,6 +545,7 @@ fn opcion(i: usize, k: usize) {
             match (sel() == TODO, k) { (true, 100) => tema::elegir(None), (true, _) => tema::elegir(Some(k)), (_, 100) => editar(|p| p.color = None), _ => editar(|p| p.color = Some(tema::TEMAS[k].1)) }
         }
         Some(A::Rango(q)) => heredar(q),
+        Some(A::Boton(_, f, n)) => f(n),
         Some(A::Acento) => windows11::poner_acento(tema::traducir(0xFF1D6FB8, tema::TEMAS[k].1)),
         // borrar pide un segundo clic
         Some(A::Estilo(n)) => match (k, ES.with(|e| e.borra.take())) { (0, _) => partes::usar_estilo(n), (_, Some(b)) if b == n => partes::borrar_estilo(n), _ => ES.with(|e| e.borra.set(Some(n))) },
@@ -439,6 +613,15 @@ fn icono(g: &G, k: u8, x: f32, y: f32) {
         _ => { g.redondo(r(x + 1.0, y + 3.0, 20.0, 16.0), 2.5, o, 0xFFDCE8FA); g.redondo(r(x + 1.0, y + 3.0, 20.0, 5.5), 2.0, 0xFF4A9BF8, 0xFF1D55CC); g.elipse(r(x + 16.5, y + 4.4, 2.6, 2.6), 0xFFFF9A7A, 0xFFD23A18); }
     }
 }
+/// El icono de la fila: uno propio, o el del programa cuando la fila es de un programa.
+fn icono_fila(e: &E, g: &G, c: &C, x: f32, y: f32) {
+    let ruta = match (c.i, c.a) { (90, A::Boton(_, _, n)) => ajustes::icono_programa(n), (91, A::DeslizaN(_, _, n)) => ajustes::ruta_sesion(n), (92, A::AlternaN(_, _, n) | A::Boton(_, _, n)) => cuidado::icono_arranque(n), _ => None };
+    let px = (24.0 * g.s) as i32;
+    match ruta.filter(|t| !t.is_empty()).and_then(|t| imagenes::pedir(e.h.get(), format!("config:{px}:{t}"), t.into(), px, imagenes::Tipo::Icono)) {
+        Some(i) => { g.encajar(&i, r(x - 1.0, y - 1.0, 24.0, 24.0)); }
+        None => tema::con_piel(tema::Piel::Vidrio, || icono(g, match c.i { 90 => 5, 91 => 11, 92 => 15, k => k }, x, y)),
+    }
+}
 fn flecha(g: &G, x: f32, y: f32, viva: bool) { boton_nav(g, x, y, 22.0, true, viva, true); }
 fn llave(g: &G, a: R, si: bool) {
     tema::con_piel(tema::Piel::Vidrio, || {
@@ -501,9 +684,10 @@ fn dibujar(e: &E, g: &G, w: f32, h: f32) {
     caja(b, e.busca.get());
     let buscando = !e.q.borrow().vacio();
     let p = e.p.get();
-    let n = if buscando { "Búsqueda" } else { PAGINAS[p].0 };
-    tema::con_piel(tema::Piel::Vidrio, || icono(g, if buscando { 1 } else { PAGINAS[p].1 }, ruta.x + 6.0, ruta.y + 3.0));
-    g.texto_v(&if p == 0 && !buscando { "Configuración".into() } else { format!("Configuración   ›   {n}") }, r(ruta.x + 36.0, ruta.y, ruta.w - 44.0, 28.0), 13.0, 0xFFFFFFFF, false, Al::Izq);
+    let (nom, ico, madre) = pag(p);
+    let n = if buscando { "Búsqueda" } else { nom };
+    tema::con_piel(tema::Piel::Vidrio, || icono(g, if buscando { 1 } else { ico }, ruta.x + 6.0, ruta.y + 3.0));
+    g.texto_v(&if p == 0 && !buscando { "Configuración".into() } else if madre != p && !buscando { format!("Configuración   ›   {}   ›   {n}", PAGINAS[madre].0) } else { format!("Configuración   ›   {n}") }, r(ruta.x + 36.0, ruta.y, ruta.w - 44.0, 28.0), 13.0, 0xFFFFFFFF, false, Al::Izq);
     e.q.borrow().dibujar(g, r(b.x + 12.0, b.y + 1.0, b.w - 20.0, 26.0), 13.0, e.busca.get(), "Buscar un ajuste…");
     z.push((b, Z::Buscar));
     // columna de páginas
@@ -521,7 +705,7 @@ fn dibujar(e: &E, g: &G, w: f32, h: f32) {
     if colina { let a = r(10.0, y0 + 62.0, LAT - 20.0, paso * PAGINAS.len() as f32 + 8.0); vidrio(&mut || { g.redondo(a, 5.0, 0xFFFFFFFF, 0xFFEAF1FC); g.borde(a, 5.0, 0xFFB4CCF0); }); }
     for (i, (t, k)) in PAGINAS.iter().enumerate() {
         let a = r(14.0, y0 + 66.0 + i as f32 * paso, LAT - 28.0, paso - 2.0);
-        let (m, s) = (i == p && !buscando, sobre == Some(Z::Pagina(i)));
+        let (m, s) = (i == madre && !buscando, sobre == Some(Z::Pagina(i)));
         if m { if colina { diseno::elegido(g, a); } else { g.redondo(a, 7.0, 0x805CC2FF, 0x601B6FAE); g.borde(a, 7.0, 0x80B5E6FF); } } else if s { g.redondo(a, 7.0, 0x505CC2FF, 0x301B6FAE); }
         tema::con_piel(tema::Piel::Vidrio, || icono(g, *k, a.x + 7.0, a.y + (a.h - 22.0) / 2.0));
         tema::con_piel(if m { tema::Piel::Vidrio } else { tema::piel() }, || g.texto_v(t, r(a.x + 37.0, a.y, a.w - 40.0, a.h), 13.0, 0xFFFFFFFF, m, Al::Izq));
@@ -559,14 +743,14 @@ fn dibujar(e: &E, g: &G, w: f32, h: f32) {
         match c.a { A::Maqueta => { maqueta(e, g, a, sobre, colina, &mut z); continue; } A::Partes => { chips(g, a, sobre, colina, &mut z); continue; } _ => {} }
         let s = matches!(sobre, Some(Z::Tarjeta(k) | Z::Opcion(k, _) | Z::Tira(k)) if k == i);
         // solo se enciende lo que responde a un clic en cualquier parte del renglón
-        if s && matches!(c.a, A::Abre(_) | A::Hace(_) | A::Alterna(..) | A::Efecto(_)) { let q = r(a.x + 4.0, a.y + 3.0, a.w - 8.0, a.h - 6.0); if colina { vidrio(&mut || g.redondo(q, 5.0, 0xFFE4EFFF, 0xFFD8E7FE)); } else { g.redondo(q, 7.0, 0x30FFFFFF, 0x205CC2FF); } }
-        tema::con_piel(tema::Piel::Vidrio, || icono(g, c.i, a.x + 14.0, a.y + (a.h - 22.0) / 2.0));
+        if s && matches!(c.a, A::Abre(_) | A::Hace(_) | A::Alterna(..) | A::Efecto(_) | A::HaceN(..) | A::Marca(..) | A::AlternaN(..)) { let q = r(a.x + 4.0, a.y + 3.0, a.w - 8.0, a.h - 6.0); if colina { vidrio(&mut || g.redondo(q, 5.0, 0xFFE4EFFF, 0xFFD8E7FE)); } else { g.redondo(q, 7.0, 0x30FFFFFF, 0x205CC2FF); } }
+        icono_fila(e, g, c, a.x + 14.0, a.y + (a.h - 22.0) / 2.0);
         let clic = r(a.x, a.y.max(area.y), a.w, (a.y + a.h).min(area.y + area.h) - a.y.max(area.y));
         z.push((clic, Z::Tarjeta(i)));
         // lo que se maneja, a la derecha
         let der = a.x + a.w - 14.0;
         let ocupa = match c.a {
-            A::Alterna(..) | A::Efecto(_) => { let si = match c.a { A::Alterna(f, _) => f(), A::Efecto(k) => efectos::on(k), _ => false }; llave(g, r(der - 44.0, a.y + 16.0, 44.0, 22.0), si); g.texto_v(if si { "Sí" } else { "No" }, r(der - 82.0, a.y, 30.0, a.h), 12.0, 0xFFC9E6F8, false, Al::Der); 90.0 }
+            A::Alterna(..) | A::Efecto(_) | A::AlternaN(..) => { let si = match c.a { A::Alterna(f, _) => f(), A::Efecto(k) => efectos::on(k), A::AlternaN(f, _, n) => f(n), _ => false }; llave(g, r(der - 44.0, a.y + 16.0, 44.0, 22.0), si); g.texto_v(if si { "Sí" } else { "No" }, r(der - 82.0, a.y, 30.0, a.h), 12.0, 0xFFC9E6F8, false, Al::Der); 90.0 }
             A::Desliza(f, _) => match f() {
                 Some(x) => { tira(g, a, der, x, &format!("{:.0}%", x * 100.0), None, colina); z.push((r(der - 234.0, a.y + 8.0, 196.0, 38.0), Z::Tira(i))); 240.0 }
                 None => { g.texto_v("No disponible aquí", r(der - 150.0, a.y, 150.0, a.h), 12.0, 0xFFA9CBE2, false, Al::Der); 160.0 }
@@ -621,6 +805,33 @@ fn dibujar(e: &E, g: &G, w: f32, h: f32) {
                     x += 26.0;
                 }
                 tema::TEMAS.len() as f32 * 26.0 + if ac { 44.0 } else { 126.0 }
+            }
+            A::DeslizaN(f, _, n) => match f(n) {
+                Some(x) => { tira(g, a, der, x, &format!("{:.0}%", x * 100.0), None, colina); z.push((r(der - 234.0, a.y + 8.0, 196.0, 38.0), Z::Tira(i))); 240.0 }
+                None => 0.0,
+            },
+            A::Marca(f, _, n) => if f(n) {
+                tema::con_piel(tema::Piel::Vidrio, || { let q = r(der - 22.0, a.y + (a.h - 22.0) / 2.0, 22.0, 22.0); g.elipse(q, 0xFF5DB4FF, 0xFF2C7FE0); g.linea(q.x + 6.0, q.y + 11.5, q.x + 9.5, q.y + 15.0, 0xFFFFFFFF, 2.0); g.linea(q.x + 9.5, q.y + 15.0, q.x + 16.0, q.y + 7.5, 0xFFFFFFFF, 2.0); });
+                g.texto_v("En uso", r(der - 92.0, a.y, 62.0, a.h), 12.0, 0xFFC9E6F8, false, Al::Der);
+                102.0
+            } else { 0.0 },
+            A::Boton(f, _, n) => {
+                let t = f(n);
+                let an = g.ancho(t, 12.5, false) + 30.0;
+                let q = r(der - an, a.y + (a.h - 28.0) / 2.0, an, 28.0);
+                boton(g, q, t, sobre == Some(Z::Opcion(i, 0)), true, colina);
+                z.push((q, Z::Opcion(i, 0)));
+                an + 10.0
+            }
+            A::Nivel(x, ojo) => {
+                let (x, q) = (x.clamp(0.0, 1.0), r(der - 176.0, a.y + (a.h - 10.0) / 2.0, 128.0, 10.0));
+                vidrio(&mut || {
+                    g.redondo(q, 5.0, if colina { 0xFFD3DEEE } else { 0xA0020812 }, if colina { 0xFFE6EDF8 } else { 0x80304A68 });
+                    if x > 0.0 { g.redondo(r(q.x, q.y, (q.w * x).max(8.0), q.h), 5.0, if ojo { 0xFFFFA070 } else { 0xFF5DB4FF }, if ojo { 0xFFE0502A } else { 0xFF2C7FE0 }); }
+                    g.borde(q, 5.0, if colina { 0x805A7CB0 } else { 0x90CBEBFF });
+                });
+                g.texto_v(&format!("{:.0}%", x * 100.0), r(der - 42.0, a.y, 42.0, a.h), 12.0, 0xFFC9E6F8, false, Al::Der);
+                186.0
             }
             A::Nada => 0.0,
             _ => { flecha(g, der - 11.0, a.y + 27.0, s); 34.0 }
@@ -800,7 +1011,7 @@ unsafe extern "system" fn wp(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
         WM_PAINT => pintar(h, escala(), |g, w, a| ES.with(|e| dibujar(e, g, w, a))),
         WM_ERASEBKGND => return LRESULT(1),
         // el volumen y los interruptores pueden cambiar por fuera
-        WM_TIMER => if !IsIconic(h).as_bool() && IsWindowVisible(h).as_bool() { rep(); },
+        WM_TIMER => { ajustes::latido(); if !IsIconic(h).as_bool() && IsWindowVisible(h).as_bool() { rep(); } }
         WM_MOUSEMOVE => {
             let (x, _) = raton(l, escala());
             if let Some((i, a)) = ES.with(|e| e.tira.get()) { deslizar(i, a, x); return LRESULT(0); }
@@ -842,7 +1053,7 @@ unsafe extern "system" fn wp(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             k => { ES.with(|e| e.q.borrow_mut().tecla(k, GetKeyState(VK_CONTROL.0 as i32) < 0, GetKeyState(VK_SHIFT.0 as i32) < 0)); rep(); }
         },
         WM_CLOSE => { let _ = DestroyWindow(h); }
-        WM_DESTROY => { let _ = KillTimer(Some(h), 1); ES.with(|e| { e.h.set(HWND::default()); e.antes.borrow_mut().clear(); *e.mini.borrow_mut() = None; }); }
+        WM_DESTROY => { ajustes::volver(); let _ = KillTimer(Some(h), 1); ES.with(|e| { e.h.set(HWND::default()); e.antes.borrow_mut().clear(); *e.mini.borrow_mut() = None; }); }
         _ => return DefWindowProcW(h, m, w, l),
     }
     LRESULT(0)

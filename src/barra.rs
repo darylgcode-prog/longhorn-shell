@@ -20,6 +20,14 @@ pub const WM_BANDEJA: u32 = WM_USER + 13;
 pub const WM_DESPEJAR: u32 = WM_USER + 14;
 pub const WM_NUMERO: u32 = WM_USER + 15;
 pub const WM_CONFIG: u32 = WM_USER + 18;
+/// Una tecla de volumen que el gancho retuvo. wparam: 0 sube, 1 baja, 2 silencia.
+pub const WM_VOLUMEN: u32 = WM_USER + 19;
+/// Alt+Tab. wparam: 0 avanza (lparam pasos), 1 elige, 2 cancela.
+pub const WM_CAMBIO: u32 = WM_USER + 20;
+/// Llegó un aviso de otro programa para mostrar como globo.
+pub const WM_GLOBO: u32 = WM_USER + 21;
+/// Win+R: el cuadro Ejecutar, que corre en su propio proceso.
+pub const WM_ACCESORIO: u32 = WM_USER + 22;
 const WM_MENU: u32 = WM_USER + 16;
 /// wparam: 0 avanza (lparam pasos), 1 elige, 2 cancela, 3 abre y se queda
 pub const WM_CASCADA: u32 = WM_USER + 17;
@@ -146,21 +154,90 @@ pub fn rehacer() { repintar(); }
 /// Algo se está arrastrando sobre la barra.
 pub fn soltando(si: bool) { ES.with(|e| e.soltando.set(si)); repintar(); pista(None); if si { pista(Some(("Suelta para anclar a la barra".into(), 240.0))); } }
 /// Los anclados van primero, cada uno con sus ventanas en su mismo lugar; después, el resto.
-fn botones(e: &E, an: &[ancla::Ancla]) -> Vec<B> {
+/// Los botones en el orden de la barra, cada uno con la clave de su grupo. Un grupo es un anclado con todas sus ventanas, o
+/// una ventana de un programa sin anclar; los grupos van en el orden de `ORDEN`, y dentro de un anclado, sus ventanas en el
+/// orden en que aparecieron.
+fn botones(e: &E, an: &[ancla::Ancla]) -> Vec<(B, u64)> {
     let l = e.lista.borrow();
-    let mut o = vec![];
     let mut puestas = vec![false; l.len()];
+    let mut grupos: Vec<(u64, Vec<B>)> = vec![];
     for (i, a) in an.iter().enumerate() {
-        let n = o.len();
-        for (k, v) in l.iter().enumerate() { if !puestas[k] && a.quien.es(&v.q) { puestas[k] = true; o.push(B::Ventana(k)); } }
-        if o.len() == n { o.push(B::Ancla(i)); }
+        let mut g = vec![];
+        for (k, v) in l.iter().enumerate() { if !puestas[k] && a.quien.es(&v.q) { puestas[k] = true; g.push(B::Ventana(k)); } }
+        if g.is_empty() { g.push(B::Ancla(i)); }
+        grupos.push((clave_ancla(&a.id), g));
     }
-    o.extend((0..l.len()).filter(|k| !puestas[*k]).map(B::Ventana));
+    let anclas = grupos.len();
+    grupos.extend((0..l.len()).filter(|k| !puestas[*k]).map(|k| (l[k].h.0 as u64, vec![B::Ventana(k)])));
+    let orden = ORDEN.with_borrow_mut(|o| {
+        // lo que ya no está, sale; un anclado nuevo entra tras el último anclado y una ventana nueva, al final
+        o.retain(|c| grupos.iter().any(|g| g.0 == *c));
+        for (n, g) in grupos.iter().enumerate() {
+            if o.contains(&g.0) { continue; }
+            if n < anclas { let p = o.iter().rposition(|c| c >> 63 == 1).map_or(0, |p| p + 1); o.insert(p, g.0); } else { o.push(g.0); }
+        }
+        // entre ellos, los anclados van siempre en su orden guardado
+        let mut a = grupos[..anclas].iter().map(|g| g.0);
+        for c in o.iter_mut() { if *c >> 63 == 1 { *c = a.next().unwrap_or(*c); } }
+        o.clone()
+    });
+    let mut o = vec![];
+    for c in orden { if let Some(n) = grupos.iter().position(|g| g.0 == c) { let g = grupos.remove(n); o.extend(g.1.into_iter().map(|b| (b, c))); } }
+    // (por si dos claves coincidieran: nada se queda sin botón)
+    for g in grupos { o.extend(g.1.into_iter().map(|b| (b, g.0))); }
     o
 }
-fn ancla_de(z: Z) -> Option<usize> {
-    match z { Z::Ancla(i) => Some(i), Z::Ventana(h) => ES.with(|e| e.lista.borrow().iter().find(|v| v.h.0 as isize == h).map(|v| v.q.clone())).and_then(|q| ancla::indice(&q)), _ => None }
+/// Un lugar de la barra: de qué grupo es el botón, dónde empieza y cuánto mide.
+type Lugar = (u64, f32, f32);
+/// Los lugares de los botones, de izquierda a derecha, con las medidas del último dibujo.
+fn lugares() -> Vec<(Z, Lugar)> {
+    let (pa, ancho) = MEDIDAS.get();
+    ES.with(|e| {
+        let l = e.lista.borrow();
+        let mut x = 142.0;
+        botones(e, &ancla::todas()).into_iter().map(|(b, c)| { let (z, w) = match b { B::Ancla(i) => (Z::Ancla(i), pa), B::Ventana(k) => (Z::Ventana(l[k].h.0 as isize), ancho) }; x += w; (z, (c, x - w, w)) }).collect()
+    })
 }
+/// Con el botón `yo` agarrado y el mouse en `x`, el paso que toca dar: cambiar de lugar con la vecina `n` de su mismo grupo
+/// (`Err(n)`), o llevar el grupo entero al otro lado de un grupo vecino (`Ok`: cuál, y si queda después de él). Se da recién
+/// cuando el mouse le pasa la mitad al otro: así dos botones nunca se turnan sin parar. Solo cuenta la x: da lo mismo si el
+/// mouse se salió de la barra, y un tirón largo o más allá de la punta llega igual, repitiendo pasos.
+fn paso(ls: &[Lugar], yo: usize, x: f32) -> Option<std::result::Result<(u64, bool), usize>> {
+    let g = ls[yo].0;
+    // la mitad del tramo que va del lugar `a` al lugar `b`
+    let medio = |a: usize, b: usize| (ls[a].1 + ls[b].1 + ls[b].2) / 2.0;
+    if yo + 1 < ls.len() && ls[yo + 1].0 == g && x > medio(yo + 1, yo + 1) { return Some(Err(yo + 1)); }
+    if yo > 0 && ls[yo - 1].0 == g && x < medio(yo - 1, yo - 1) { return Some(Err(yo - 1)); }
+    let (ini, fin) = (ls.iter().position(|q| q.0 == g)?, ls.iter().rposition(|q| q.0 == g)?);
+    if fin + 1 < ls.len() { let o = ls[fin + 1].0; if x > medio(fin + 1, ls.iter().rposition(|q| q.0 == o)?) { return Some(Ok((o, true))); } }
+    if ini > 0 { let o = ls[ini - 1].0; if x < medio(ls.iter().position(|q| q.0 == o)?, ini - 1) { return Some(Ok((o, false))); } }
+    None
+}
+/// Lleva el grupo `g` al otro lado del grupo `otro`. Si con eso cambia el orden entre los anclados, se guarda; el lugar de
+/// las ventanas sin anclar dura mientras estén abiertas. Devuelve el número nuevo del anclado, si `g` es uno.
+fn mover_grupo(g: u64, otro: u64, despues: bool) -> Option<usize> {
+    ORDEN.with_borrow_mut(|o| { o.retain(|c| *c != g); let p = o.iter().position(|c| *c == otro).map_or(o.len(), |p| p + despues as usize); o.insert(p, g); });
+    if g >> 63 == 0 { return None; }
+    let i = ancla::todas().iter().position(|a| clave_ancla(&a.id) == g)?;
+    let j = ORDEN.with_borrow(|o| o.iter().take_while(|c| **c != g).filter(|c| **c >> 63 == 1).count());
+    if i != j { ancla::mover(i, j); }
+    Some(j)
+}
+thread_local! {
+    /// dónde se está dibujando cada botón (por su clave), camino a su lugar
+    static DONDE: RefCell<Vec<(u64, f32)>> = RefCell::default();
+    /// cuándo se dibujó el cuadro anterior, y si quedó algo moviéndose
+    static CUADRO: Cell<Option<std::time::Instant>> = const { Cell::new(None) };
+    static DESLIZA: Cell<bool> = const { Cell::new(false) };
+    /// del botón que se lleva: por dónde va el mouse y a qué distancia de su borde izquierdo se lo agarró
+    static LLEVA: Cell<(f32, f32)> = const { Cell::new((0.0, 0.0)) };
+    /// el orden de los grupos de la barra: los anclados (clave con el bit alto) y las ventanas sin anclar
+    static ORDEN: RefCell<Vec<u64>> = RefCell::default();
+    /// del último dibujo: el ancho de un anclado cerrado y el de una ventana
+    static MEDIDAS: Cell<(f32, f32)> = const { Cell::new((36.0, 172.0)) };
+}
+/// Clave de un anclado para seguirlo mientras cambia de lugar (su número de orden cambia al moverlo).
+fn clave_ancla(id: &str) -> u64 { use std::hash::{Hash, Hasher}; let mut h = std::collections::hash_map::DefaultHasher::new(); id.hash(&mut h); h.finish() | 1 << 63 }
 /// Un reflejo cruza el botón: algo se abrió ahí.
 fn destellar(z: Z) {
     if !efectos::mueve() { return; }
@@ -211,7 +288,7 @@ fn al_fondo(si: bool) {
     unsafe { let _ = SetWindowPos(hwnd(), Some(if si { HWND_BOTTOM } else { HWND_TOPMOST }), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | if si { SWP_HIDEWINDOW } else { SWP_SHOWWINDOW }); }
 }
 fn acomodar() { let s = ES.with(|e| e.s.get()); acoplar(hwnd(), ABE_BOTTOM, (ALTO * s) as i32, false); lateral::acomodar(); crate::escritorio::acomodar(); }
-thread_local! { static FUERA: Cell<u32> = const { Cell::new(0) }; static SEGUIDAS: Cell<u32> = const { Cell::new(0) }; static LLENO: Cell<bool> = const { Cell::new(false) }; static ACOMODAR: Cell<bool> = const { Cell::new(false) }; }
+thread_local! { static FUERA: Cell<u32> = const { Cell::new(0) }; static SEGUIDAS: Cell<u32> = const { Cell::new(0) }; static LLENO: Cell<bool> = const { Cell::new(false) }; static ACOMODAR: Cell<bool> = const { Cell::new(false) }; /** el arrastre en curso ya cambió algo de lugar */ static MOVIO: Cell<bool> = const { Cell::new(false) }; }
 fn refrescar() {
     let hs = ventanas();
     crate::windows11::repasar(&hs);
@@ -245,10 +322,12 @@ fn refrescar() {
     // los cuadros de diálogo no salen en la barra, pero también llevan título
     if quiere_titulos() && !hs.contains(&act) && !act.is_invalid() && DIALOGO.replace(act.0 as isize) != act.0 as isize {
         let ajena = unsafe { let mut p = 0; GetWindowThreadProcessId(act, Some(&mut p)); p != std::process::id() && con_titulo(act) };
-        if ajena { tema_ventana(act, true); }
+        if ajena { tema_ventana(act, true); if esquinas_ajenas() != 0 { esquinar(act, true); } }
     }
-    for h in nuevas { if quiere_titulos() && con_titulo(h) { tema_ventana(h, true); } if listo { destellar(Z::Ventana(h.0 as isize)); } }
+    let esq = esquinas_ajenas() != 0;
+    for h in nuevas { if quiere_titulos() && con_titulo(h) { tema_ventana(h, true); } if esq && con_titulo(h) { esquinar(h, true); } if listo { destellar(Z::Ventana(h.0 as isize)); } }
     if cambio { repintar(); }
+    crate::barra2::pulso(cambio);
 }
 
 fn dibujar(e: &E, g: &G, w: f32, h: f32) {
@@ -256,23 +335,9 @@ fn dibujar(e: &E, g: &G, w: f32, h: f32) {
     let sobre = e.encima.get();
     // vidrio azul pizarra con brillo en la mitad superior
     let colina = crate::diseno::colina();
-    g.guardado(&e.fondo, clave_fondo(), |g| {
-        if colina { crate::diseno::barra(g, w, h); return; }
-        g.grad(r(0.0, 0.0, w, h), vid(0xA0245080), vid(0xB0071628));
-        g.halo(r(-120.0, -40.0, 460.0, 110.0), 0x702FA6F0);
-        g.halo(r(w - 420.0, -50.0, 560.0, 120.0), 0x5030D8C0);
-        g.grad(r(0.0, 0.0, w, h * 0.46), 0x48FFFFFF, 0x0CFFFFFF);
-        g.rect(r(0.0, 0.0, w, 1.0), 0x90D5F0FF);
-    });
+    g.guardado(&e.fondo, clave_fondo(), |g| fondo(g, w, h));
 
-    let ini = r(0.0, 0.0, 96.0, h);
-    let ab = inicio::abierto();
-    if colina { crate::diseno::boton_inicio(g, ini, ab || sobre == Some(Z::Inicio)); }
-    else {
-        if ab || sobre == Some(Z::Inicio) { g.grad_h(ini, 0x90A9D6F2, 0x00A9D6F2); }
-        g.emblema(20.0, h / 2.0 + 0.5, 27.0, ab || sobre == Some(Z::Inicio));
-    }
-    g.texto_v("Inicio", r(38.0, 0.0, 58.0, h), 15.0, 0xFFFFFFFF, true, Al::Izq);
+    let ini = boton_inicio(g, h, (inicio::abierto() && inicio::desde() == e.hwnd.get()) || sobre == Some(Z::Inicio));
     z.push((ini, Z::Inicio));
 
     let ex = r(102.0, 4.0, 28.0, h - 8.0);
@@ -341,52 +406,119 @@ fn dibujar(e: &E, g: &G, w: f32, h: f32) {
     let l = e.lista.borrow();
     let an = ancla::todas();
     let bs = botones(e, &an);
-    let sueltos = bs.iter().filter(|b| matches!(b, B::Ancla(_))).count();
+    let sueltos = bs.iter().filter(|b| matches!(b.0, B::Ancla(_))).count();
     // si no caben, los anclados también se angostan
     let libre = rap.x - 152.0;
     let pa = 36.0f32.min(libre * 0.6 / sueltos.max(1) as f32);
     let ancho = ((libre - sueltos as f32 * pa) / (bs.len() - sueltos).max(1) as f32).min(172.0);
-    let llevado = e.baja.get().filter(|b| b.2).and_then(|b| match b.0 { Z::Ancla(i) => Some(i), _ => None });
+    MEDIDAS.set((pa, ancho));
+    let llevada = e.baja.get().filter(|b| b.2).map(|b| b.0);
     let mut bx = 142.0;
     if e.soltando.get() { g.redondo(r(140.0, 3.0, libre, h - 5.0), 8.0, 0x50FFFFFF, 0x306CC6FF); g.borde(r(140.0, 3.0, libre, h - 5.0), 8.0, 0xC0B5E6FF); }
-    for b in bs {
-        let v = match b {
-            B::Ancla(i) => {
-                let a = r(bx, 4.0, pa - 3.0, h - 7.0);
-                bx += pa;
-                let id = Z::Ancla(i);
-                if sobre == Some(id) || llevado == Some(i) { g.redondo(a, 8.0, 0xA0FFFFFF, 0x50A9D6F2); g.borde(a, 8.0, 0x90CBEBFF); }
-                let t = 22.0f32.min(a.w - 2.0);
-                let q = r(a.x + (a.w - t) / 2.0, a.y + (a.h - t) / 2.0, t, t);
-                match ancla::imagen(e.hwnd.get(), &an[i], (22.0 * g.s).round() as i32) { Some(p) => { g.encajar(&p, q); } None => g.redondo(q.meter(4.0), 4.0, 0x50CBEBFF, 0x302E8FD0) }
-                z.push((a, id));
-                continue;
-            }
-            B::Ventana(k) => &l[k],
-        };
-        let a = r(bx, 4.0, ancho - 3.0, h - 7.0);
-        bx += ancho;
-        let id = Z::Ventana(v.h.0 as isize);
-        let act = v.h == e.activa.get();
-        let (c1, c2) = if act { (0x805CC2FF, 0x501B6FAE) } else if sobre == Some(id) { (0xA0FFFFFF, 0x50A9D6F2) } else { (0x34FFFFFF, 0x10FFFFFF) };
-        g.redondo(a, 8.0, c1, c2);
-        g.borde(a, 8.0, if act { 0xB0B5E6FF } else { 0x34CBEBFF });
-        if act { g.redondo(r(a.x + a.w / 2.0 - 14.0, a.y + a.h - 2.5, 28.0, 2.0), 1.0, 0xFF8FD8FF, 0xFF8FD8FF); }
-        let mut tx = a.x + 7.0;
-        if let Some(ic) = &v.i { g.imagen(ic, r(a.x + 7.0, a.y + (a.h - 16.0) / 2.0, 16.0, 16.0)); tx += 19.0; }
-        if a.x + a.w - tx > 14.0 { g.texto_v(&v.t, r(tx, a.y, a.x + a.w - tx - 3.0, a.h), 12.5, 0xFFFFFFFF, act, Al::Izq); }
-        z.push((a, id));
+    let pinta = |b: B, a: R, vivo: bool| match b {
+        B::Ancla(i) => {
+            if vivo { g.redondo(a, 8.0, 0xA0FFFFFF, 0x50A9D6F2); g.borde(a, 8.0, 0x90CBEBFF); }
+            let t = 22.0f32.min(a.w - 2.0);
+            let q = r(a.x + (a.w - t) / 2.0, a.y + (a.h - t) / 2.0, t, t);
+            match ancla::imagen(e.hwnd.get(), &an[i], (22.0 * g.s).round() as i32) { Some(p) => { g.encajar(&p, q); } None => g.redondo(q.meter(4.0), 4.0, 0x50CBEBFF, 0x302E8FD0) }
+        }
+        B::Ventana(k) => boton_ventana(g, a, l[k].h == e.activa.get(), vivo, l[k].i.as_deref(), &l[k].t),
+    };
+    // Cada botón se desliza hacia su lugar en vez de saltar. El que se lleva con el mouse lo sigue y va encima de
+    // los demás; su lugar queda vacío, y es donde cae al soltarlo. Las zonas de clic son siempre los lugares.
+    let k = if !efectos::mueve() { 1.0 } else { 1.0 - (-(if DESLIZA.get() { CUADRO.get().map_or(0.016, |t| t.elapsed().as_secs_f32().min(0.05)) } else { 0.016 }) / 0.055).exp() };
+    CUADRO.set(Some(std::time::Instant::now()));
+    let (mx, agarre) = LLEVA.get();
+    let (mut donde, mut vistas, mut falta, mut arriba) = (DONDE.take(), vec![], llevada.is_some(), None);
+    for (b, _) in bs {
+        let (id, clave, an_b) = match b { B::Ancla(i) => (Z::Ancla(i), clave_ancla(&an[i].id), pa), B::Ventana(k) => (Z::Ventana(l[k].h.0 as isize), l[k].h.0 as u64, ancho) };
+        let lugar = r(bx, 4.0, an_b - 3.0, h - 7.0);
+        bx += an_b;
+        z.push((lugar, id));
+        vistas.push(clave);
+        let i = donde.iter().position(|x| x.0 == clave).unwrap_or_else(|| { donde.push((clave, lugar.x)); donde.len() - 1 });
+        if llevada == Some(id) {
+            donde[i].1 = (mx - agarre).clamp(142.0, (142.0 + libre - lugar.w).max(142.0));
+            arriba = Some((b, R { x: donde[i].1, ..lugar }));
+            continue;
+        }
+        let d = lugar.x - donde[i].1;
+        if d.abs() < 0.5 { donde[i].1 = lugar.x; } else { donde[i].1 += d * k; falta = true; }
+        pinta(b, R { x: donde[i].1, ..lugar }, sobre == Some(id));
     }
+    // (con un fondo propio, para que no se le lea por debajo el botón que tiene detrás)
+    if let Some((b, a)) = arriba { g.redondo(r(a.x + 1.0, a.y + 2.0, a.w, a.h), 8.0, 0x40000814, 0x40000814); g.redondo(a, 8.0, 0xD00D2434, 0xD0071622); pinta(b, a, true); }
+    donde.retain(|x| vistas.contains(&x.0));
+    DONDE.set(donde);
+    // mientras algo se mueva, la barra se sigue dibujando
+    if falta != DESLIZA.replace(falta) { unsafe { if falta { SetTimer(Some(e.hwnd.get()), 4, 15, None); } else { let _ = KillTimer(Some(e.hwnd.get()), 4); } } }
     if efectos::on(K::Reflejos) {
         let p = e.raton.get();
         if p.0 > -900.0 {
             g.reflejo(r(0.0, 0.0, w, h), p.0, p.1, 95.0);
             // el botón de abajo del mouse enciende su borde
-            if let Some((a, _)) = z.iter().find(|q| Some(q.1) == sobre && matches!(q.1, Z::Ventana(_) | Z::Ancla(_))) { g.borde(*a, 8.0, 0xC0E6F7FF); }
+            if llevada.is_none() { if let Some((a, _)) = z.iter().find(|q| Some(q.1) == sobre && matches!(q.1, Z::Ventana(_) | Z::Ancla(_))) { g.borde(*a, 8.0, 0xC0E6F7FF); } }
         }
         for (q, t) in e.destellos.borrow().iter() { if let Some((a, _)) = z.iter().find(|x| x.1 == *q) { g.destello(*a, (t.elapsed().as_secs_f32() / 0.7).min(1.0)); } }
     }
     *e.zonas.borrow_mut() = z;
+}
+
+/// Vidrio azul pizarra con brillo en la mitad superior; en Colina, la barra azul.
+pub fn fondo(g: &G, w: f32, h: f32) {
+    if crate::diseno::colina() { crate::diseno::barra(g, w, h); return; }
+    g.grad(r(0.0, 0.0, w, h), vid(0xA0245080), vid(0xB0071628));
+    g.halo(r(-120.0, -40.0, 460.0, 110.0), 0x702FA6F0);
+    g.halo(r(w - 420.0, -50.0, 560.0, 120.0), 0x5030D8C0);
+    g.grad(r(0.0, 0.0, w, h * 0.46), 0x48FFFFFF, 0x0CFFFFFF);
+    g.rect(r(0.0, 0.0, w, 1.0), 0x90D5F0FF);
+}
+/// El botón «Inicio» en el extremo izquierdo. Devuelve la zona que ocupa.
+pub fn boton_inicio(g: &G, h: f32, vivo: bool) -> R {
+    let ini = r(0.0, 0.0, 96.0, h);
+    if crate::diseno::colina() { crate::diseno::boton_inicio(g, ini, vivo); }
+    else {
+        if vivo { g.grad_h(ini, 0x90A9D6F2, 0x00A9D6F2); }
+        g.emblema(20.0, h / 2.0 + 0.5, 27.0, vivo);
+    }
+    g.texto_v("Inicio", r(38.0, 0.0, 58.0, h), 15.0, 0xFFFFFFFF, true, Al::Izq);
+    ini
+}
+/// El botón de una ventana abierta.
+pub fn boton_ventana(g: &G, a: R, act: bool, sobre: bool, ic: Option<&Pix>, t: &str) {
+    let (c1, c2) = if act { (0x805CC2FF, 0x501B6FAE) } else if sobre { (0xA0FFFFFF, 0x50A9D6F2) } else { (0x34FFFFFF, 0x10FFFFFF) };
+    g.redondo(a, 8.0, c1, c2);
+    g.borde(a, 8.0, if act { 0xB0B5E6FF } else { 0x34CBEBFF });
+    if act { g.redondo(r(a.x + a.w / 2.0 - 14.0, a.y + a.h - 2.5, 28.0, 2.0), 1.0, 0xFF8FD8FF, 0xFF8FD8FF); }
+    let mut tx = a.x + 7.0;
+    if let Some(ic) = ic { g.imagen(ic, r(a.x + 7.0, a.y + (a.h - 16.0) / 2.0, 16.0, 16.0)); tx += 19.0; }
+    if a.x + a.w - tx > 14.0 { g.texto_v(t, r(tx, a.y, a.x + a.w - tx - 3.0, a.h), 12.5, 0xFFFFFFFF, act, Al::Izq); }
+}
+/// Para las barras de las otras pantallas: ventana, título, icono y si es la activa.
+pub fn abiertas() -> Vec<(HWND, String, Option<std::rc::Rc<Pix>>, bool)> {
+    // en el mismo orden en que están en esta barra
+    ES.with(|e| { let (a, l) = (e.activa.get(), e.lista.borrow()); botones(e, &ancla::todas()).into_iter().filter_map(|b| match b.0 { B::Ventana(k) => l.get(k), _ => None }).map(|v| (v.h, v.t.clone(), v.i.clone(), v.h == a)).collect() })
+}
+/// El menú de una ventana, igual desde cualquier barra.
+pub fn menu_ventana(v: HWND) {
+    let q = ES.with(|e| e.lista.borrow().iter().find(|x| x.h == v).map(|x| x.q.clone())).unwrap_or_default();
+    let k = ancla::indice(&q);
+    let mut o = vec![];
+    if k.is_some() { o.push((5, "Desanclar de la barra", false)); } else if !q.nadie() && !nuestro(&q) { o.push((5, "Anclar a la barra", false)); }
+    if k.is_some() { o.push((6, "Abrir otra ventana", false)); }
+    if !o.is_empty() { o.push((0, "", false)); }
+    o.extend([(1, "Restaurar", false), (2, "Minimizar", false), (3, "Maximizar", false), (0, "", false), (4, "Cerrar", false)]);
+    unsafe {
+        match menu(&o) {
+            5 => match k { Some(k) => ancla::sacar(k), None => ancla::anclar_ventana(&q) },
+            6 => if let Some(k) = k { ancla::abrir_ancla(k) },
+            1 => { let _ = ShowWindowAsync(v, SW_RESTORE); let _ = SetForegroundWindow(v); }
+            2 => { let _ = ShowWindowAsync(v, SW_MINIMIZE); }
+            3 => { let _ = ShowWindowAsync(v, SW_MAXIMIZE); }
+            4 => cerrar_ventana(v),
+            _ => {}
+        }
+    }
 }
 
 pub fn carpeta_icono(g: &G, x: f32, y: f32, d: f32) {
@@ -519,6 +651,7 @@ unsafe extern "system" fn wp(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
         WM_TIMER => match w.0 {
             3 => { let queda = ES.with(|e| { let mut d = e.destellos.borrow_mut(); d.retain(|x| x.1.elapsed().as_millis() < 700); !d.is_empty() }); if !queda { let _ = KillTimer(Some(h), 3); } repintar(); }
+            4 => repintar(),
             n @ (20 | 21) => crate::mira::reloj(n),
             40 => { let _ = KillTimer(Some(h), 40); if vigilar_juego() { ACOMODAR.set(true); } else { acomodar(); } }
             _ => if !vigilar_juego() { mantener_oculta(); refrescar(); if !crate::paseo::a_la_vista() { crate::aviso::pulso(); } }
@@ -529,9 +662,11 @@ unsafe extern "system" fn wp(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             let b = ES.with(|e| e.baja.take());
             let _ = ReleaseCapture();
             repintar();
+            // un clic con el mouse algo movido sigue siendo un clic: solo deja de serlo si algo cambió de lugar
+            let clic = |ya: bool| !(ya && MOVIO.get());
             match b {
-                Some((q @ Z::Ancla(i), _, false)) if zona(l) == Some(q) => { pista(None); destellar(q); ancla::abrir_ancla(i); }
-                Some((q @ Z::Ventana(v), _, false)) if zona(l) == Some(q) => { activar(HWND(v as *mut _), true); refrescar(); }
+                Some((q @ Z::Ancla(i), _, ya)) if zona(l) == Some(q) && clic(ya) => { pista(None); destellar(q); ancla::abrir_ancla(i); }
+                Some((q @ Z::Ventana(v), _, ya)) if zona(l) == Some(q) && clic(ya) => { activar(HWND(v as *mut _), true); refrescar(); }
                 _ => {}
             }
         }
@@ -539,19 +674,28 @@ unsafe extern "system" fn wp(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             let z = zona(l);
             if let Some((b, x0, ya)) = ES.with(|e| e.baja.get()) {
                 let x = raton(l, ES.with(|e| e.s.get())).0;
+                LLEVA.set((x, LLEVA.get().1));
                 if !ya && (x - x0).abs() < 7.0 { return LRESULT(0); }
-                let Some(i) = ancla_de(b) else { return LRESULT(0) };
-                if !ya { pista(None); }
+                if !ya { pista(None); ES.with(|e| e.encima.set(None)); }
                 ES.with(|e| e.baja.set(Some((b, x0, true))));
-                if let Some((j, q)) = z.and_then(|q| ancla_de(q).zip(Some(q))).filter(|j| j.0 != i) {
-                    // recién al pasar la mitad del vecino; si no, los dos se turnarían sin parar
-                    let c = ES.with(|e| e.zonas.borrow().iter().find(|y| y.1 == q).map_or(x, |y| y.0.x + y.0.w / 2.0));
-                    if (j > i) == (x > c) {
-                        ancla::mover(i, j);
-                        if let Z::Ancla(_) = b { ES.with(|e| e.baja.set(Some((Z::Ancla(j), x0, true)))); }
-                        ES.with(|e| e.encima.set(None));
+                let (mut b, mut algo) = (b, false);
+                for _ in 0..64 {
+                    let ls = lugares();
+                    let Some(yo) = ls.iter().position(|q| q.0 == b) else { break };
+                    match paso(&ls.iter().map(|q| q.1).collect::<Vec<_>>(), yo, x) {
+                        // dos ventanas del mismo programa anclado
+                        Some(Err(n)) => {
+                            let (Z::Ventana(v), Z::Ventana(u)) = (ls[yo].0, ls[n].0) else { break };
+                            ES.with(|e| { let mut l = e.lista.borrow_mut(); if let (Some(i), Some(j)) = (l.iter().position(|y| y.h.0 as isize == v), l.iter().position(|y| y.h.0 as isize == u)) { l.swap(i, j); } });
+                        }
+                        // el grupo entero: un anclado con sus ventanas, o una ventana sin anclar
+                        Some(Ok((otro, despues))) => if let (Some(j), Z::Ancla(_)) = (mover_grupo(ls[yo].1.0, otro, despues), b) { b = Z::Ancla(j); ES.with(|e| e.baja.set(Some((b, x0, true)))); },
+                        None => break,
                     }
+                    MOVIO.set(true);
+                    algo = true;
                 }
+                if algo { crate::barra2::repintar(); }
                 repintar();
                 return LRESULT(0);
             }
@@ -579,7 +723,7 @@ unsafe extern "system" fn wp(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             Some(Z::Inicio) => { inicio::alternar(); repintar(); }
             Some(Z::Explorador) => crate::explorador::abrir_ventana(None),
             // se responde al soltar: antes puede ser un arrastre para cambiar el orden
-            Some(q @ (Z::Ventana(_) | Z::Ancla(_))) => { crate::mira::cerrar(); let x = raton(l, ES.with(|e| e.s.get())).0; SetCapture(h); ES.with(|e| e.baja.set(Some((q, x, false)))); }
+            Some(q @ (Z::Ventana(_) | Z::Ancla(_))) => { crate::mira::cerrar(); let x = raton(l, ES.with(|e| e.s.get())).0; SetCapture(h); MOVIO.set(false); LLEVA.set((x, ES.with(|e| e.zonas.borrow().iter().find(|y| y.1 == q).map_or(0.0, |y| x - y.0.x)))); ES.with(|e| e.baja.set(Some((q, x, false)))); }
             Some(Z::Rapidos) => crate::panel::alternar(false),
             Some(Z::Reloj) => teclas(&[VK_LWIN, VK_N]),
             Some(Z::Escritorio) => despejar(),
@@ -591,37 +735,25 @@ unsafe extern "system" fn wp(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
         WM_RBUTTONUP => match zona(l) {
             Some(Z::Ventana(v)) => {
                 crate::mira::cerrar();
-                let v = HWND(v as *mut _);
-                let q = ES.with(|e| e.lista.borrow().iter().find(|x| x.h == v).map(|x| x.q.clone())).unwrap_or_default();
-                let k = ancla::indice(&q);
-                let mut o = vec![];
-                if k.is_some() { o.push((5, "Desanclar de la barra", false)); } else if !q.nadie() && !nuestro(&q) { o.push((5, "Anclar a la barra", false)); }
-                if k.is_some() { o.push((6, "Abrir otra ventana", false)); }
-                if !o.is_empty() { o.push((0, "", false)); }
-                o.extend([(1, "Restaurar", false), (2, "Minimizar", false), (3, "Maximizar", false), (0, "", false), (4, "Cerrar", false)]);
-                match menu(&o) {
-                    5 => match k { Some(k) => ancla::sacar(k), None => ancla::anclar_ventana(&q) },
-                    6 => if let Some(k) = k { ancla::abrir_ancla(k) },
-                    1 => { let _ = ShowWindowAsync(v, SW_RESTORE); let _ = SetForegroundWindow(v); }
-                    2 => { let _ = ShowWindowAsync(v, SW_MINIMIZE); }
-                    3 => { let _ = ShowWindowAsync(v, SW_MAXIMIZE); }
-                    4 => cerrar_ventana(v),
-                    _ => {}
-                }
+                menu_ventana(HWND(v as *mut _));
             }
             Some(Z::Ancla(i)) => { pista(None); match menu(&[(1, "Abrir", false), (2, "Desanclar de la barra", false)]) { 1 => ancla::abrir_ancla(i), 2 => ancla::sacar(i), _ => {} } }
             Some(Z::Icono(a, b)) => { pista(None); bandeja::clic((a, b), bandeja::Clic::Menu); }
             _ => menu_barra(),
         },
-        WM_INICIO => { inicio::alternar(); repintar(); }
+        WM_INICIO => { inicio::alternar_en(HWND(w.0 as *mut _)); repintar(); crate::barra2::repintar(); }
+        WM_VOLUMEN => crate::osd::tecla(w.0),
+        WM_CAMBIO => match w.0 { 0 => crate::cambio::paso(l.0), 1 => crate::cambio::elegir(), _ => crate::cambio::cancelar() },
+        WM_GLOBO => crate::globos::llegar(),
         WM_CONFIG => crate::config::abrir_config(0),
+        WM_ACCESORIO => crate::marco::lanzar("--ejecutar"),
         WM_BANDEJA => { let v = bandeja::vistos(); ES.with(|e| e.bandeja.replace(v)); repintar(); }
         WM_DESPEJAR => despejar(),
         WM_MENU => match w.0 { 1 => menu_widgets(), 2 => menu_movimiento(), _ => menu_colores() },
         WM_CASCADA => { crate::mira::cerrar(); match w.0 { 0 => crate::cascada::paso(l.0), 1 => crate::cascada::elegir(), 2 => crate::cascada::cancelar(), _ => crate::cascada::abrir_cascada(true) } }
         crate::imagenes::WM_IMAGEN => repintar(),
         WM_NUMERO => {
-            let b = ES.with(|e| botones(e, &ancla::todas()).get(w.0).map(|b| match b { B::Ancla(i) => Ok(*i), B::Ventana(k) => Err(e.lista.borrow()[*k].h) }));
+            let b = ES.with(|e| botones(e, &ancla::todas()).get(w.0).map(|b| match b.0 { B::Ancla(i) => Ok(i), B::Ventana(k) => Err(e.lista.borrow()[k].h) }));
             match b { Some(Ok(i)) => ancla::abrir_ancla(i), Some(Err(v)) => { activar(v, true); refrescar(); } None => {} }
         }
         WM_EXPLORADOR => { let v = std::mem::take(&mut *PEDIDAS.lock().unwrap()); if v.is_empty() { crate::explorador::abrir_ventana(None) } for r in v { crate::explorador::abrir_ventana(Some(&r)) } }
@@ -648,4 +780,76 @@ unsafe extern "system" fn wp(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
         _ => return DefWindowProcW(h, m, w, l),
     }
     LRESULT(0)
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+    /// Una barra de mentira: grupos de botones (clave, botones, ancho de cada uno). Devuelve los lugares y qué botón hay en cada uno.
+    fn tender(gs: &[(u64, Vec<u32>, f32)]) -> (Vec<Lugar>, Vec<u32>) {
+        let (mut ls, mut ids, mut x) = (vec![], vec![], 142.0);
+        for g in gs { for b in &g.1 { ls.push((g.0, x, g.2)); ids.push(*b); x += g.2; } }
+        (ls, ids)
+    }
+    /// Lleva el botón `b` con el mouse en `x` hasta que no haya más pasos; devuelve cuántos dio.
+    fn llevar(gs: &mut Vec<(u64, Vec<u32>, f32)>, b: u32, x: f32) -> usize {
+        for n in 0..200 {
+            let (ls, ids) = tender(gs);
+            let yo = ids.iter().position(|i| *i == b).unwrap();
+            match paso(&ls, yo, x) {
+                None => return n,
+                Some(Err(v)) => { let g = gs.iter_mut().find(|g| g.0 == ls[yo].0).unwrap(); let (i, j) = (g.1.iter().position(|i| *i == b).unwrap(), g.1.iter().position(|i| *i == ids[v]).unwrap()); g.1.swap(i, j); }
+                Some(Ok((otro, despues))) => { let i = gs.iter().position(|g| g.0 == ls[yo].0).unwrap(); let g = gs.remove(i); let p = gs.iter().position(|g| g.0 == otro).unwrap() + despues as usize; gs.insert(p, g); }
+            }
+        }
+        panic!("los botones se turnan sin parar");
+    }
+    fn barra() -> Vec<(u64, Vec<u32>, f32)> { vec![(1, vec![10], 36.0), (2, vec![20, 21, 22], 172.0), (3, vec![30], 36.0), (4, vec![40], 172.0), (5, vec![50], 172.0), (6, vec![60, 61], 172.0)] }
+    #[test]
+    fn hasta_las_puntas() {
+        // más allá del último botón, o sobre Inicio: llega a la punta igual
+        for b in [10, 21, 30, 40, 50, 61] {
+            let mut gs = barra();
+            llevar(&mut gs, b, 5000.0);
+            assert_eq!(*tender(&gs).1.last().unwrap(), b, "al final");
+            llevar(&mut gs, b, -300.0);
+            assert_eq!(tender(&gs).1[0], b, "al principio");
+        }
+    }
+    #[test]
+    fn cualquiera_a_cualquier_lugar() {
+        // una ventana sin anclar entre los anclados, y un anclado entre las ventanas sin anclar
+        let mut gs = barra();
+        llevar(&mut gs, 50, 170.0);
+        assert_eq!(gs.iter().map(|g| g.0).collect::<Vec<_>>(), [1, 5, 2, 3, 4, 6]);
+        let mut gs = barra();
+        llevar(&mut gs, 10, 1030.0);
+        assert_eq!(gs.iter().map(|g| g.0).collect::<Vec<_>>(), [2, 3, 4, 5, 1, 6]);
+        // las ventanas de un mismo anclado cambian de lugar entre ellas sin mover el grupo
+        let mut gs = barra();
+        llevar(&mut gs, 20, 178.0 + 172.0 * 2.5 + 1.0);
+        assert_eq!(gs[1].1, [21, 22, 20]);
+        assert_eq!(gs.iter().map(|g| g.0).collect::<Vec<_>>(), [1, 2, 3, 4, 5, 6]);
+    }
+    #[test]
+    fn nunca_se_turnan() {
+        // un mouse que va a cualquier parte: siempre se asienta, el botón queda donde el mouse (o en la punta), y quieto no da más pasos
+        let mut s = 12345u32;
+        let mut azar = move |n: u32| { s = s.wrapping_mul(1664525).wrapping_add(1013904223); (s >> 8) % n };
+        for _ in 0..400 {
+            let mut gs: Vec<(u64, Vec<u32>, f32)> = (0..2 + azar(6)).map(|g| { let pin = azar(2) == 0; let n = if pin { azar(4) } else { 1 }; (g as u64, (0..n.max(1)).map(|i| g * 10 + i).collect(), if pin && n == 0 { 12.0 + azar(30) as f32 } else { 40.0 + azar(140) as f32 }) }).collect();
+            let ids = tender(&gs).1;
+            let b = ids[azar(ids.len() as u32) as usize];
+            for _ in 0..30 {
+                let x = azar(1800) as f32 - 100.0;
+                assert!(llevar(&mut gs, b, x) <= ids.len() * 2, "demasiados pasos");
+                assert_eq!(llevar(&mut gs, b, x), 0);
+                let (ls, ids) = tender(&gs);
+                let yo = ids.iter().position(|i| *i == b).unwrap();
+                // a cada lado, o no queda nadie, o el mouse no le ha pasado la mitad al vecino
+                if yo > 0 && ls[yo - 1].0 == ls[yo].0 { assert!(x >= ls[yo - 1].1 + ls[yo - 1].2 / 2.0); }
+                if yo + 1 < ls.len() && ls[yo + 1].0 == ls[yo].0 { assert!(x <= ls[yo + 1].1 + ls[yo + 1].2 / 2.0); }
+            }
+        }
+    }
 }

@@ -137,3 +137,49 @@ pub fn voz(t: &str) {
         HABLA.store(false, Relaxed);
     });
 }
+
+// ---------- los sonidos de Windows ----------
+/// Evento de Windows y qué sonido nuestro le toca. Lo que no está aquí queda como lo tenga el usuario.
+const EVENTOS: [(&str, usize); 19] = [
+    (".Default\\.Default", 0), (".Default\\SystemAsterisk", 0), (".Default\\SystemExclamation", 1), (".Default\\SystemHand", 2), (".Default\\SystemNotification", 3), (".Default\\Notification.Default", 3),
+    (".Default\\WindowsUAC", 4), (".Default\\DeviceConnect", 5), (".Default\\DeviceDisconnect", 6), (".Default\\DeviceFail", 7), (".Default\\MailBeep", 8), (".Default\\Notification.Mail", 8),
+    (".Default\\Notification.IM", 8), (".Default\\Notification.SMS", 8), (".Default\\Notification.Reminder", 9), (".Default\\LowBatteryAlarm", 10), (".Default\\CriticalBatteryAlarm", 11),
+    (".Default\\SystemQuestion", 0), ("Explorer\\EmptyRecycleBin", 12),
+];
+const ARCHIVOS: [&str; 13] = ["informacion", "atencion", "error", "aviso", "permiso", "conectar", "desconectar", "falla", "mensaje", "recordatorio", "bateria", "bateria_critica", "papelera"];
+const ANTES: &str = "sonidos_antes.json";
+fn hacer_windows(k: usize) -> Vec<u8> {
+    let notas = |dura: f32, v: &[(f32, f32, f32, f32)], pico: f32| { let mut p = Pista::nueva(dura); for (i, n) in v.iter().enumerate() { p.vidrio(n.0, n.1, n.2, n.3, i as f32 * 0.3 - 0.3); } p.sala(0.1); p.wav(pico) };
+    match k {
+        0 => notas(1.3, &[(0.0, 1046.5, 0.45, 0.22), (0.11, 1567.98, 0.4, 0.28)], 0.22),
+        1 => { let mut p = Pista::nueva(1.3); p.gota(0.0, 520.0, 0.3, 0.0); p.vidrio(0.0, 880.0, 0.5, 0.2, -0.2); p.vidrio(0.15, 880.0, 0.45, 0.24, 0.2); p.sala(0.1); p.wav(0.24) }
+        2 => { let mut p = Pista::nueva(1.5); p.sumar(0.0, 0.3, 0.0, |t| (TAU * (150.0 - 190.0 * t) * t).sin() * (-t / 0.07).exp() * 0.7); p.vidrio(0.0, 440.0, 0.5, 0.25, -0.2); p.vidrio(0.13, 349.23, 0.5, 0.36, 0.2); p.sala(0.1); p.wav(0.27) }
+        3 => hacer(S::Aviso),
+        4 => { let mut p = Pista::nueva(1.6); p.aire(0.0, 1.0, 220.0, 0.07, 0.0); for (i, f) in [659.25, 880.0, 987.77].into_iter().enumerate() { p.vidrio(i as f32 * 0.12, f, 0.42, 0.24, i as f32 * 0.3 - 0.3); } p.sala(0.12); p.wav(0.24) }
+        5 => { let mut p = Pista::nueva(1.1); p.gota(0.0, 480.0, 0.45, -0.2); p.vidrio(0.08, 783.99, 0.4, 0.16, 0.0); p.vidrio(0.17, 1174.66, 0.4, 0.2, 0.2); p.sala(0.1); p.wav(0.2) }
+        6 => { let mut p = Pista::nueva(1.1); p.vidrio(0.0, 1174.66, 0.4, 0.16, 0.2); p.vidrio(0.09, 783.99, 0.4, 0.2, 0.0); p.gota(0.2, 400.0, 0.42, -0.2); p.sala(0.1); p.wav(0.2) }
+        7 => notas(1.5, &[(0.0, 392.0, 0.5, 0.2), (0.13, 392.0, 0.5, 0.2), (0.27, 311.13, 0.5, 0.32)], 0.25),
+        8 => { let mut p = Pista::nueva(1.4); p.gota(0.0, 700.0, 0.45, 0.0); p.vidrio(0.06, 1396.91, 0.36, 0.25, 0.15); p.vidrio(0.19, 1760.0, 0.3, 0.3, -0.15); p.sala(0.12); p.wav(0.2) }
+        9 => notas(1.9, &[(0.0, 783.99, 0.45, 0.22), (0.17, 987.77, 0.45, 0.22), (0.34, 1174.66, 0.45, 0.24), (0.51, 987.77, 0.4, 0.4)], 0.24),
+        10 => notas(1.4, &[(0.0, 523.25, 0.5, 0.25), (0.22, 392.0, 0.5, 0.34)], 0.25),
+        11 => notas(1.7, &[(0.0, 523.25, 0.5, 0.18), (0.16, 392.0, 0.5, 0.18), (0.32, 523.25, 0.5, 0.18), (0.48, 392.0, 0.5, 0.32)], 0.3),
+        _ => { let mut p = Pista::nueva(1.2); for i in 0..7 { let k = i as f32; p.gota(k * 0.055, 920.0 - k * 80.0, 0.42 - k * 0.03, if i % 2 == 0 { -0.35 } else { 0.35 }); } p.sala(0.14); p.wav(0.2) }
+    }
+}
+fn clave_windows(e: &str) -> String { format!("AppEvents\\Schemes\\Apps\\{e}\\.Current") }
+/// ¿Los avisos, errores y dispositivos de Windows suenan con nuestros sonidos?
+pub fn en_windows() -> bool { leer("sonidos_windows.txt").as_deref() == Some("1") }
+pub fn poner_en_windows(si: bool) {
+    if !si { return devolver_windows(); }
+    let dir = carpeta().join("sonidos");
+    if std::fs::create_dir_all(&dir).is_err() { return; }
+    for (i, n) in ARCHIVOS.iter().enumerate() { if std::fs::write(dir.join(format!("{n}.wav")), hacer_windows(i)).is_err() { return; } }
+    reg_recordar(ANTES, &EVENTOS.iter().map(|e| (clave_windows(e.0), String::new())).collect::<Vec<_>>());
+    for (e, k) in EVENTOS { reg_poner(&clave_windows(e), "", &dir.join(format!("{}.wav", ARCHIVOS[k])).to_string_lossy(), false); }
+    guardar("sonidos_windows.txt", "1");
+}
+/// Vuelven los sonidos que tenía Windows. No hace nada si nunca se cambiaron.
+pub fn devolver_windows() { borrar("sonidos_windows.txt"); reg_devolver(ANTES); }
+/// Solo para pruebas: los sonidos de Windows, escritos en una carpeta.
+#[cfg(feature = "volcar")]
+pub fn volcar_windows(dir: &str) { let _ = std::fs::create_dir_all(dir); for (i, n) in ARCHIVOS.iter().enumerate() { let _ = std::fs::write(std::path::Path::new(dir).join(format!("{n}.wav")), hacer_windows(i)); } }

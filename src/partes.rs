@@ -111,8 +111,8 @@ pub fn con_parte<R>(i: usize, f: impl FnOnce() -> R) -> R { let a = AHORA.replac
 fn nombre_clase(h: HWND) -> String { let mut c = [0u16; 48]; let n = unsafe { GetClassNameW(h, &mut c) } as usize; String::from_utf16_lossy(&c[..n]) }
 pub fn parte_de(h: HWND) -> usize {
     match nombre_clase(h).as_str() {
-        "LonghornBarra" => 0, "LonghornInicio" => 1, "LonghornLateral" => 2, "LonghornExplorador" | "LonghornFondos" => 3, "LonghornConfig" => 4,
-        "LonghornPanel" | "LonghornAviso" | "LonghornPista" | "LonghornMiniatura" | "LonghornEntrada" => 5, "LonghornCharla" => 6,
+        "LonghornBarra" | "LonghornBarraDos" => 0, "LonghornInicio" => 1, "LonghornLateral" => 2, "LonghornExplorador" | "LonghornFondos" | "LonghornCalc" | "LonghornBloc" | "LonghornEjecutar" | "LonghornBuscar" | "LonghornCuidado" => 3, "LonghornConfig" => 4,
+        "LonghornPanel" | "LonghornAviso" | "LonghornPista" | "LonghornMiniatura" | "LonghornEntrada" | "LonghornOsd" | "LonghornCambio" | "LonghornGlobo" => 5, "LonghornCharla" => 6,
         "LonghornVisor" | "LonghornCine" | "LonghornPantalla" | "LonghornControles" => 7, _ => TODO,
     }
 }
